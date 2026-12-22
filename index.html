@@ -1,0 +1,1966 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ImmoTour 360° - Plateforme Visite Virtuelle Immobilière</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js pour le moteur 360° WebGL -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Lucide Icons (SVG inline helper via CDN) -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        brand: 'var(--brand-color)',
+                        'brand-hover': 'var(--brand-color-hover)',
+                        petrol: {
+                            DEFAULT: '#0d2a38',
+                            light: '#163d50',
+                        },
+                        coastal: {
+                            DEFAULT: '#5da2b5',
+                            light: '#7ab8c7',
+                            pale: '#e6f1f5',
+                        },
+                        sun: {
+                            DEFAULT: '#f59300',
+                            hover: '#db8300',
+                        },
+                        surface: {
+                            950: '#f4f8fa',
+                            900: '#ffffff',
+                            850: '#f0f5f7',
+                            800: '#e6eff3',
+                            700: '#d8e6ec',
+                            600: '#bdd2dc',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        :root {
+            --brand-color: #f59300;
+            --brand-color-hover: #db8300;
+        }
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            background-color: #f4f8fa;
+            color: #0d2a38;
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            margin: 0;
+            padding: 0;
+        }
+        /* Scrollbars personnalisées discrètes */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f4f8fa;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #bdd2dc;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #5da2b5;
+        }
+        /* Hotspots 3D projetés en 2D */
+        .hotspot-pin {
+            position: absolute;
+            transform: translate(-50%, -50%);
+            pointer-events: auto;
+            cursor: pointer;
+            transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s ease;
+            z-index: 20;
+            user-select: none;
+        }
+        .hotspot-pin:hover {
+            transform: translate(-50%, -50%) scale(1.15);
+            z-index: 30;
+        }
+        .hotspot-pin.selected {
+            z-index: 40;
+            transform: translate(-50%, -50%) scale(1.18);
+        }
+        .hotspot-pin.selected .hotspot-icon {
+            box-shadow: 0 0 0 4px var(--brand-color), 0 0 24px rgba(59, 130, 246, 0.75);
+        }
+        .hotspot-pin.dragging {
+            cursor: grabbing !important;
+            z-index: 50;
+            transition: none !important;
+        }
+        @keyframes pulse-ring {
+            0% { transform: scale(0.8); opacity: 0.8; }
+            100% { transform: scale(1.9); opacity: 0; }
+        }
+        .hotspot-pulse::before {
+            content: '';
+            position: absolute;
+            inset: -4px;
+            border-radius: 9999px;
+            border: 2px solid currentColor;
+            animation: pulse-ring 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+            pointer-events: none;
+        }
+        /* Transition douce du viewer */
+        #viewer-canvas-container canvas {
+            display: block;
+            width: 100% !important;
+            height: 100% !important;
+            cursor: grab;
+        }
+        #viewer-canvas-container canvas:active {
+            cursor: grabbing;
+        }
+        #viewer-canvas-container.placing-hotspot canvas {
+            cursor: crosshair !important;
+        }
+        #viewer-canvas-container.repositioning-hotspot canvas {
+            cursor: move !important;
+        }
+        /* Toast notifications */
+        @keyframes slideUp {
+            from { transform: translate(-50%, 20px); opacity: 0; }
+            to { transform: translate(-50%, 0); opacity: 1; }
+        }
+        .toast-anim {
+            animation: slideUp 0.25s ease-out forwards;
+        }
+    </style>
+</head>
+<body class="h-screen w-screen flex flex-col bg-[#f4f8fa] text-[#0d2a38] select-none">
+
+    <!-- ======================= HEADER PRINCIPAL (Tableau de bord) ======================= -->
+    <header id="main-header" class="h-16 border-b border-[#d8e6ec] bg-white/95 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between shrink-0 z-30 shadow-sm">
+        <div class="flex items-center gap-3">
+            <div id="header-logo-container" class="flex items-center justify-center shrink-0">
+                <svg class="w-11 h-11 drop-shadow-sm" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Logo DCC Immobilier">
+                    <defs>
+                        <clipPath id="dcc-logo-clip-hdr">
+                            <circle cx="50" cy="50" r="46"/>
+                        </clipPath>
+                    </defs>
+                    <circle cx="50" cy="50" r="46" fill="#ffffff"/>
+                    <g clip-path="url(#dcc-logo-clip-hdr)">
+                        <!-- Soleil orange ambré -->
+                        <circle cx="66" cy="27" r="14.5" fill="#f59300"/>
+                        <path d="M56.5 28.5 A10 10 0 0 1 63 19" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round" fill="none"/>
+                        <!-- Vague arrière bleu lagon clair -->
+                        <path d="M0 54 Q26 42 52 52 T100 44 L100 100 L0 100 Z" fill="#7ab8c7"/>
+                        <!-- Silhouette maison blanche + toit & cheminée bleu pétrole -->
+                        <path d="M13 66 L13 52 L30 38 L47 52 L47 66 Z" fill="#ffffff"/>
+                        <path d="M35 44 L35 37 L41 37 L41 48 Z" fill="#0d2a38"/>
+                        <path d="M9 54 L30 36 L51 54" stroke="#0d2a38" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                        <!-- Fenêtre 4 carreaux -->
+                        <rect x="25.5" y="51" width="3.8" height="3.8" rx="0.5" fill="#0d2a38"/>
+                        <rect x="30.7" y="51" width="3.8" height="3.8" rx="0.5" fill="#0d2a38"/>
+                        <rect x="25.5" y="56.2" width="3.8" height="3.8" rx="0.5" fill="#0d2a38"/>
+                        <rect x="30.7" y="56.2" width="3.8" height="3.8" rx="0.5" fill="#0d2a38"/>
+                        <!-- Vague intermédiaire bleu lagon -->
+                        <path d="M0 68 Q28 54 55 64 T100 56 L100 100 L0 100 Z" fill="#5da2b5"/>
+                        <path d="M0 70 Q28 56 55 66 T100 58" stroke="#ffffff" stroke-width="3" fill="none"/>
+                        <!-- Base vague bleu pétrole profond -->
+                        <path d="M0 80 Q28 66 56 76 T100 68 L100 100 L0 100 Z" fill="#0d2a38"/>
+                        <!-- Bulles blanches -->
+                        <circle cx="28" cy="82" r="2.2" fill="#ffffff"/>
+                        <circle cx="38" cy="85" r="4.8" fill="#ffffff"/>
+                        <circle cx="51" cy="88" r="2.5" fill="#ffffff"/>
+                        <circle cx="62" cy="89" r="1.4" fill="#ffffff"/>
+                    </g>
+                    <!-- Cercle extérieur bleu pétrole -->
+                    <circle cx="50" cy="50" r="46" stroke="#0d2a38" stroke-width="4.2" fill="none"/>
+                </svg>
+            </div>
+            <div>
+                <h1 id="header-agency-name" class="text-sm sm:text-base font-bold tracking-[0.06em] uppercase leading-tight text-[#0d2a38]">DCC Immobilier</h1>
+                <a id="header-agency-website" href="https://dccimmobilier.re" target="_blank" rel="noopener" class="text-[11px] font-medium text-[#5da2b5] hover:text-[#0d2a38] hover:underline leading-tight block">dccimmobilier.re • Studio 360°</a>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-2 sm:gap-3">
+            <button onclick="openSettingsModal()" class="p-2 sm:px-3 sm:py-2 rounded-xl bg-[#f0f5f7] hover:bg-[#e6eff3] text-[#0d2a38] transition flex items-center gap-2 text-xs font-medium border border-[#d8e6ec]" title="Paramètres de l'agence">
+                <i data-lucide="palette" class="w-4 h-4 text-[#5da2b5]"></i>
+                <span class="hidden md:inline">Agence & Thème</span>
+            </button>
+
+            <label class="p-2 sm:px-3 sm:py-2 rounded-xl bg-[#f0f5f7] hover:bg-[#e6eff3] text-[#0d2a38] transition flex items-center gap-2 text-xs font-medium border border-[#d8e6ec] cursor-pointer" title="Importer un projet JSON">
+                <i data-lucide="upload" class="w-4 h-4 text-[#5da2b5]"></i>
+                <span class="hidden md:inline">Importer JSON</span>
+                <input type="file" id="import-json-input" accept=".json" class="hidden" onchange="importProjectJSON(event)">
+            </label>
+
+            <button onclick="openNewPropertyModal()" class="px-3 sm:px-4 py-2 rounded-xl bg-brand hover:bg-brand-hover text-white transition flex items-center gap-2 text-xs sm:text-sm font-semibold shadow-md shadow-[#f59300]/25">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>Nouveau bien</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- ======================= VUE 1 : TABLEAU DE BORD ======================= -->
+    <main id="dashboard-view" class="flex-1 overflow-y-auto p-4 sm:p-8 bg-[#f4f8fa]">
+        <div class="max-w-7xl mx-auto">
+            <!-- Bandeau de bienvenue & stats rapides -->
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+                <div>
+                    <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-[#0d2a38]">Vos biens immobiliers</h2>
+                    <p class="text-sm text-[#4a6a78] mt-1">Créez, éditez et partagez vos visites virtuelles 360° haute fluidité.</p>
+                </div>
+                <div class="flex items-center gap-3 text-xs">
+                    <div class="px-4 py-2.5 rounded-xl bg-white border border-[#d8e6ec] shadow-sm flex items-center gap-2.5">
+                        <i data-lucide="home" class="w-4 h-4 text-[#f59300]"></i>
+                        <span class="text-[#4a6a78]">Biens actifs :</span>
+                        <span id="stat-total-properties" class="font-bold text-[#0d2a38]">0</span>
+                    </div>
+                    <div class="px-4 py-2.5 rounded-xl bg-white border border-[#d8e6ec] shadow-sm flex items-center gap-2.5">
+                        <i data-lucide="camera" class="w-4 h-4 text-[#5da2b5]"></i>
+                        <span class="text-[#4a6a78]">Scènes 360° :</span>
+                        <span id="stat-total-scenes" class="font-bold text-[#0d2a38]">0</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Grille des biens -->
+            <div id="properties-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pb-12">
+                <!-- Injecté dynamiquement par JS -->
+            </div>
+        </div>
+    </main>
+
+    <!-- ======================= VUE 2 : ÉDITEUR 360° & MODE VISITEUR ======================= -->
+    <div id="studio-view" class="hidden flex-1 flex-col relative w-full h-full overflow-hidden">
+
+        <!-- Barre supérieure (Mode Éditeur) -->
+        <div id="editor-topbar" class="h-14 border-b border-[#d8e6ec] bg-white px-3 sm:px-5 flex items-center justify-between shrink-0 z-30 shadow-sm">
+            <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+                <button onclick="exitToDashboard()" class="p-2 rounded-lg bg-[#f0f5f7] hover:bg-[#e6eff3] text-[#0d2a38] transition flex items-center gap-1.5 text-xs font-medium border border-[#d8e6ec] shrink-0">
+                    <i data-lucide="arrow-left" class="w-4 h-4"></i>
+                    <span class="hidden sm:inline">Biens</span>
+                </button>
+                <div class="h-5 w-px bg-[#d8e6ec] hidden sm:block"></div>
+                <div class="min-w-0">
+                    <h2 id="editor-property-title" class="text-sm font-bold text-[#0d2a38] truncate">Titre du bien</h2>
+                    <p id="editor-active-scene-label" class="text-[11px] text-[#5da2b5] font-medium truncate">Scène active</p>
+                </div>
+            </div>
+
+            <!-- Outils de placement de hotspot au centre -->
+            <div class="flex items-center gap-1.5 bg-[#f4f8fa] p-1 rounded-xl border border-[#d8e6ec]">
+                <button id="tool-pan" onclick="setEditorTool('pan')" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 bg-[#0d2a38] text-white transition">
+                    <i data-lucide="move" class="w-3.5 h-3.5"></i>
+                    <span class="hidden md:inline">Explorer</span>
+                </button>
+                <button id="tool-nav" onclick="setEditorTool('nav')" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 text-[#4a6a78] hover:text-[#0d2a38] transition">
+                    <i data-lucide="arrow-up-circle" class="w-3.5 h-3.5 text-emerald-600"></i>
+                    <span class="hidden md:inline">+ Flèche</span>
+                </button>
+                <button id="tool-info" onclick="setEditorTool('info')" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 text-[#4a6a78] hover:text-[#0d2a38] transition">
+                    <i data-lucide="info" class="w-3.5 h-3.5 text-sky-600"></i>
+                    <span class="hidden md:inline">+ Info</span>
+                </button>
+            </div>
+
+            <!-- Actions à droite -->
+            <div class="flex items-center gap-1.5 sm:gap-2">
+                <button onclick="openExportModal()" class="p-2 sm:px-3 sm:py-1.5 rounded-lg bg-[#f0f5f7] hover:bg-[#e6eff3] text-[#0d2a38] transition flex items-center gap-1.5 text-xs font-medium border border-[#d8e6ec]" title="Exporter JSON / Code Iframe">
+                    <i data-lucide="share-2" class="w-3.5 h-3.5 text-[#5da2b5]"></i>
+                    <span class="hidden lg:inline">Partager / Export</span>
+                </button>
+                <button onclick="toggleVisitorMode(true)" class="px-3 py-1.5 rounded-lg bg-brand hover:bg-brand-hover text-white transition flex items-center gap-1.5 text-xs font-semibold shadow-sm">
+                    <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+                    <span class="hidden sm:inline">Mode Visiteur</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Corps du studio (Sidebar gauche + Canvas 360° + Sidebar droite) -->
+        <div class="flex-1 flex relative overflow-hidden">
+
+            <!-- Sidebar Gauche : Gestion des Scènes / Pièces (Éditeur uniquement) -->
+            <aside id="editor-left-sidebar" class="w-64 bg-white border-r border-[#d8e6ec] flex flex-col shrink-0 z-20 hidden md:flex">
+                <div class="p-3.5 border-b border-[#d8e6ec] flex items-center justify-between">
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-[#4a6a78]">Pièces & Scènes</h3>
+                    <span id="scene-count-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#e6f1f5] text-[#0d2a38]">0</span>
+                </div>
+
+                <!-- Zone d'import Drag & Drop -->
+                <div class="p-3 border-b border-[#d8e6ec]">
+                    <label id="dropzone-360" class="flex flex-col items-center justify-center p-3 border-2 border-dashed border-[#bdd2dc] hover:border-[#f59300] rounded-xl bg-[#f4f8fa] cursor-pointer transition text-center group">
+                        <i data-lucide="image-plus" class="w-5 h-5 text-[#5da2b5] group-hover:text-[#f59300] mb-1.5 transition"></i>
+                        <span class="text-xs font-semibold text-[#0d2a38]">Importer photo 360°</span>
+                        <span class="text-[10px] text-[#4a6a78] mt-0.5">JPG/PNG équirectangulaire</span>
+                        <input type="file" id="upload-scene-input" accept="image/jpeg,image/png,image/webp" multiple class="hidden" onchange="handleSceneUpload(event)">
+                    </label>
+                </div>
+
+                <!-- Liste des scènes -->
+                <div id="scenes-list" class="flex-1 overflow-y-auto p-2.5 space-y-2">
+                    <!-- Injecté dynamiquement -->
+                </div>
+            </aside>
+
+            <!-- Zone Centrale : Visualiseur 360° Three.js -->
+            <div class="flex-1 relative bg-[#0d2a38] overflow-hidden">
+                <div id="viewer-canvas-container" class="w-full h-full relative"></div>
+
+                <!-- Conteneur des Hotspots 2D/3D projetés -->
+                <div id="hotspots-layer" class="absolute inset-0 pointer-events-none overflow-hidden z-10"></div>
+
+                <!-- Bannière d'aide quand on est en mode ajout de hotspot -->
+                <div id="placement-banner" class="hidden absolute top-4 left-1/2 -translate-x-1/2 z-30 bg-white/95 backdrop-blur border border-[#f59300] text-[#0d2a38] px-4 py-2 rounded-full shadow-xl flex items-center gap-2 text-xs font-medium">
+                    <span id="placement-banner-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                    <span id="placement-banner-text">Cliquez sur la vue 360° pour placer une flèche de navigation</span>
+                    <button onclick="setEditorTool('pan')" class="ml-2 text-[#5da2b5] hover:text-[#0d2a38] font-semibold underline">Annuler</button>
+                </div>
+
+                <!-- ================= OVERLAY MODE VISITEUR ================= -->
+                <!-- Bandeau haut discret (Mode Visiteur) -->
+                <div id="visitor-topbar" class="hidden absolute top-0 left-0 right-0 p-4 flex items-start justify-between pointer-events-none z-30 bg-gradient-to-b from-[#0d2a38]/70 via-[#0d2a38]/25 to-transparent">
+                    <div class="pointer-events-auto bg-white/95 backdrop-blur-md border border-[#d8e6ec] rounded-2xl px-4 py-2.5 shadow-xl max-w-sm flex items-center gap-3">
+                        <div id="visitor-logo-container" class="shrink-0"></div>
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-2">
+                                <span id="visitor-agency-badge" class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#0d2a38] text-white">DCC Immobilier</span>
+                                <span id="visitor-price" class="text-sm font-bold text-[#f59300]">0 €</span>
+                            </div>
+                            <h2 id="visitor-title" class="text-sm font-semibold text-[#0d2a38] mt-1 truncate">Titre du bien</h2>
+                            <p id="visitor-meta" class="text-[11px] text-[#4a6a78]">Surface • Ville</p>
+                        </div>
+                    </div>
+
+                    <div id="insp-info-group" class="hidden space-y-2.5">
+                        <div>
+                            <label class="block text-[10px] font-medium text-[#4a6a78] mb-1">Titre de l’info</label>
+                            <input type="text" id="insp-title" oninput="updateSelectedHotspotField('title', this.value)" placeholder="Ex: Climatisation" class="w-full px-2.5 py-1.5 rounded-lg bg-[#f4f8fa] border border-[#d8e6ec] text-xs text-[#0d2a38] focus:outline-none focus:border-[#f59300]">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-medium text-[#4a6a78] mb-1">Description</label>
+                            <textarea id="insp-desc" rows="2" oninput="updateSelectedHotspotField('description', this.value)" placeholder="Détail technique..." class="w-full px-2.5 py-1.5 rounded-lg bg-[#f4f8fa] border border-[#d8e6ec] text-xs text-[#0d2a38] focus:outline-none focus:border-[#f59300]"></textarea>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-1.5 pt-1">
+                        <button onclick="startRepositionMode()" class="py-1.5 px-2 rounded-lg bg-[#f0f5f7] hover:bg-[#e6eff3] text-[#0d2a38] text-[11px] font-medium flex items-center justify-center gap-1 transition border border-[#d8e6ec]">
+                            <i data-lucide="move" class="w-3 h-3"></i> Déplacer
+                        </button>
+                        <button onclick="deleteSelectedHotspot()" class="py-1.5 px-2 rounded-lg bg-red-500/10 hover:bg-red-500 text-red-600 hover:text-white text-[11px] font-medium flex items-center justify-center gap-1 transition border border-red-500/30">
+                            <i data-lucide="trash-2" class="w-3 h-3"></i> Supprimer
+                        </button>
+                    </div>
+                </div>
+
+                <div id="hotspots-list" class="flex-1 overflow-y-auto p-2.5 space-y-2">
+                    <!-- Injecté dynamiquement -->
+                </div>
+                <div class="p-3 border-t border-[#d8e6ec] text-[11px] text-[#4a6a78] leading-relaxed bg-[#f4f8fa]">
+                    <strong class="text-[#0d2a38]">Astuce :</strong> Cliquez sur une flèche dans la vue pour la modifier, la glisser-déposer ou la supprimer (<kbd class="px-1 py-0.5 bg-white border border-[#d8e6ec] rounded text-[10px]">Suppr</kbd>).
+                </div>
+            </aside>
+        </div>
+    </div>
+
+    <!-- ======================= MODALES ======================= -->
+
+    <!-- Modale : Nouveau Bien / Modifier Bien -->
+    <div id="modal-property" class="hidden fixed inset-0 z-50 bg-[#0d2a38]/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white border border-[#d8e6ec] rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-[#d8e6ec] flex items-center justify-between">
+                <h3 class="font-bold text-base text-[#0d2a38]">Nouveau bien immobilier</h3>
+                <button onclick="closeModal('modal-property')" class="text-[#4a6a78] hover:text-[#0d2a38]"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <form id="form-property" onsubmit="saveNewProperty(event)" class="p-5 space-y-4">
+                <div>
+                    <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Titre de l'annonce *</label>
+                    <input type="text" id="prop-title" required placeholder="Ex: Villa contemporaine vue mer" class="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]">
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Prix (€) *</label>
+                        <input type="number" id="prop-price" required placeholder="485000" class="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Surface (m²) *</label>
+                        <input type="number" id="prop-surface" required placeholder="135" class="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Ville / Secteur *</label>
+                    <input type="text" id="prop-city" required placeholder="Ex: Saint-Leu, La Réunion" class="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Description courte</label>
+                    <textarea id="prop-desc" rows="2" placeholder="Points forts du bien..." class="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]"></textarea>
+                </div>
+                <div class="pt-2 flex justify-end gap-2">
+                    <button type="button" onclick="closeModal('modal-property')" class="px-4 py-2 rounded-xl bg-[#f0f5f7] hover:bg-[#e6eff3] text-[#0d2a38] text-xs font-medium border border-[#d8e6ec]">Annuler</button>
+                    <button type="submit" class="px-4 py-2 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-semibold shadow-sm">Créer et ouvrir l'éditeur</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modale : Créer un Hotspot -->
+    <div id="modal-hotspot" class="hidden fixed inset-0 z-50 bg-[#0d2a38]/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white border border-[#d8e6ec] rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-[#d8e6ec] flex items-center justify-between">
+                <h3 id="modal-hotspot-title" class="font-bold text-base text-[#0d2a38]">Ajouter un hotspot</h3>
+                <button onclick="closeModal('modal-hotspot')" class="text-[#4a6a78] hover:text-[#0d2a38]"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <form id="form-hotspot" onsubmit="confirmCreateHotspot(event)" class="p-5 space-y-4">
+                <div id="hotspot-nav-fields" class="hidden space-y-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Destination (Scène cible) *</label>
+                        <select id="hs-target-scene" class="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]"></select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Libellé de la flèche</label>
+                        <input type="text" id="hs-nav-label" placeholder="Ex: Aller vers le séjour" class="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]">
+                    </div>
+                </div>
+                <div id="hotspot-info-fields" class="hidden space-y-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Titre de l'information *</label>
+                        <input type="text" id="hs-info-title" placeholder="Ex: Climatisation réversible" class="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Description</label>
+                        <textarea id="hs-info-desc" rows="2" placeholder="Détail technique, marque, avantage..." class="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]"></textarea>
+                    </div>
+                </div>
+                <div class="pt-2 flex justify-end gap-2">
+                    <button type="button" onclick="closeModal('modal-hotspot')" class="px-4 py-2 rounded-xl bg-[#f0f5f7] hover:bg-[#e6eff3] text-[#0d2a38] text-xs font-medium border border-[#d8e6ec]">Annuler</button>
+                    <button type="submit" class="px-4 py-2 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-semibold">Placer le point</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modale : Affichage d'un Hotspot Info (Mode Visiteur / Éditeur) -->
+    <div id="modal-info-display" class="hidden fixed inset-0 z-50 bg-[#0d2a38]/50 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this) closeModal('modal-info-display')">
+        <div class="bg-white border border-[#d8e6ec] rounded-2xl w-full max-w-sm shadow-2xl p-5">
+            <div class="flex items-start justify-between gap-3">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 rounded-lg bg-[#e6f1f5] text-[#0d2a38] flex items-center justify-center shrink-0">
+                        <i data-lucide="info" class="w-4 h-4 text-[#5da2b5]"></i>
+                    </div>
+                    <h3 id="info-display-title" class="font-bold text-base text-[#0d2a38]">Titre</h3>
+                </div>
+                <button onclick="closeModal('modal-info-display')" class="text-[#4a6a78] hover:text-[#0d2a38]"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <p id="info-display-desc" class="text-sm text-[#4a6a78] mt-3 leading-relaxed">Description</p>
+        </div>
+    </div>
+
+    <!-- Modale : Paramètres de l'agence (Branding) -->
+    <div id="modal-settings" class="hidden fixed inset-0 z-50 bg-[#0d2a38]/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white border border-[#d8e6ec] rounded-2xl w-full max-w-md shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+            <div class="px-5 py-4 border-b border-[#d8e6ec] flex items-center justify-between shrink-0">
+                <h3 class="font-bold text-base text-[#0d2a38]">Marque & Paramètres Agence</h3>
+                <button onclick="closeModal('modal-settings')" class="text-[#4a6a78] hover:text-[#0d2a38]"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <form onsubmit="saveSettings(event)" class="p-5 space-y-3.5 overflow-y-auto">
+                <div>
+                    <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Logo personnalisé (PNG/JPG)</label>
+                    <div class="flex items-center gap-3">
+                        <div id="settings-logo-preview" class="w-12 h-12 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] flex items-center justify-center overflow-hidden shrink-0">
+                            <i data-lucide="image" class="w-5 h-5 text-[#5da2b5]"></i>
+                        </div>
+                        <div class="flex-1 flex flex-wrap gap-2">
+                            <label class="px-3 py-1.5 rounded-lg bg-[#f0f5f7] hover:bg-[#e6eff3] text-xs font-medium text-[#0d2a38] cursor-pointer border border-[#d8e6ec] transition">
+                                Importer un logo
+                                <input type="file" id="set-agency-logo-input" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="hidden" onchange="handleLogoUpload(event)">
+                            </label>
+                            <button type="button" onclick="removeCustomLogo()" class="px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500 text-red-600 hover:text-white text-xs font-medium transition">
+                                Réinitialiser
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Nom de l'agence</label>
+                    <input type="text" id="set-agency-name" required class="w-full px-3.5 py-2 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]">
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Email de contact</label>
+                        <input type="email" id="set-agency-email" class="w-full px-3.5 py-2 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Téléphone</label>
+                        <input type="text" id="set-agency-phone" class="w-full px-3.5 py-2 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Site web</label>
+                    <input type="url" id="set-agency-website" placeholder="https://dccimmobilier.re" class="w-full px-3.5 py-2 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-[#0d2a38] mb-1">Adresse postale</label>
+                    <input type="text" id="set-agency-address" placeholder="25 route de Petit, 82700 Montech" class="w-full px-3.5 py-2 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-[#0d2a38] mb-2">Couleur d'accent du thème</label>
+                    <div class="flex items-center gap-3">
+                        <input type="color" id="set-agency-color" class="w-10 h-10 rounded-lg bg-transparent border-0 cursor-pointer">
+                        <div class="flex items-center gap-2">
+                            <button type="button" onclick="setColorPreset('#f59300')" class="w-6 h-6 rounded-full bg-[#f59300] ring-2 ring-offset-2 ring-offset-white ring-transparent hover:ring-[#0d2a38]" title="Soleil Ambre DCC"></button>
+                            <button type="button" onclick="setColorPreset('#0d2a38')" class="w-6 h-6 rounded-full bg-[#0d2a38] ring-2 ring-offset-2 ring-offset-white ring-transparent hover:ring-[#0d2a38]" title="Bleu Pétrole DCC"></button>
+                            <button type="button" onclick="setColorPreset('#5da2b5')" class="w-6 h-6 rounded-full bg-[#5da2b5] ring-2 ring-offset-2 ring-offset-white ring-transparent hover:ring-[#0d2a38]" title="Lagon DCC"></button>
+                            <button type="button" onclick="setColorPreset('#10b981')" class="w-6 h-6 rounded-full bg-emerald-500 ring-2 ring-offset-2 ring-offset-white ring-transparent hover:ring-[#0d2a38]"></button>
+                            <button type="button" onclick="setColorPreset('#3b82f6')" class="w-6 h-6 rounded-full bg-blue-500 ring-2 ring-offset-2 ring-offset-white ring-transparent hover:ring-[#0d2a38]"></button>
+                        </div>
+                    </div>
+                </div>
+                <div class="pt-2 flex justify-end gap-2">
+                    <button type="button" onclick="closeModal('modal-settings')" class="px-4 py-2 rounded-xl bg-[#f0f5f7] hover:bg-[#e6eff3] text-[#0d2a38] text-xs font-medium border border-[#d8e6ec]">Annuler</button>
+                    <button type="submit" class="px-4 py-2 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-bold">Enregistrer</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modale : Contact Agent (Mode Visiteur) -->
+    <div id="modal-contact" class="hidden fixed inset-0 z-50 bg-[#0d2a38]/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white border border-[#d8e6ec] rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-[#d8e6ec] flex items-center justify-between">
+                <h3 class="font-bold text-base text-[#0d2a38]">Contacter l'agent</h3>
+                <button onclick="closeModal('modal-contact')" class="text-[#4a6a78] hover:text-[#0d2a38]"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <div class="p-5 space-y-4">
+                <div class="p-3.5 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] space-y-1.5">
+                    <p id="contact-agency-name" class="font-bold text-sm text-[#0d2a38] uppercase tracking-wide">DCC Immobilier</p>
+                    <p id="contact-agency-phone" class="text-xs text-[#0d2a38] flex items-center gap-2"><i data-lucide="phone" class="w-3.5 h-3.5 text-[#f59300]"></i> <span>0692 XX XX XX</span></p>
+                    <p id="contact-agency-email" class="text-xs text-[#0d2a38] flex items-center gap-2"><i data-lucide="mail" class="w-3.5 h-3.5 text-[#5da2b5]"></i> <span>s.medal@dccimmobilier.re</span></p>
+                    <p id="contact-agency-address" class="text-xs text-[#4a6a78] flex items-start gap-2"><i data-lucide="map-pin" class="w-3.5 h-3.5 text-[#5da2b5] shrink-0 mt-0.5"></i> <span>25 route de Petit, 82700 Montech</span></p>
+                    <a id="contact-agency-website" href="https://dccimmobilier.re" target="_blank" rel="noopener" class="text-xs font-medium text-[#5da2b5] hover:text-[#0d2a38] hover:underline flex items-center gap-2"><i data-lucide="globe" class="w-3.5 h-3.5 shrink-0"></i> <span>dccimmobilier.re</span></a>
+                </div>
+                <form onsubmit="submitContactForm(event)" class="space-y-3">
+                    <input type="text" required placeholder="Votre nom" class="w-full px-3.5 py-2 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]">
+                    <input type="email" required placeholder="Votre email ou téléphone" class="w-full px-3.5 py-2 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]">
+                    <textarea rows="2" placeholder="Je souhaite visiter ce bien..." class="w-full px-3.5 py-2 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-sm text-[#0d2a38] focus:outline-none focus:border-[#f59300]"></textarea>
+                    <button type="submit" class="w-full py-2.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-semibold shadow-sm">Envoyer la demande</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modale : Export JSON & Code Iframe -->
+    <div id="modal-export" class="hidden fixed inset-0 z-50 bg-[#0d2a38]/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white border border-[#d8e6ec] rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-[#d8e6ec] flex items-center justify-between">
+                <h3 class="font-bold text-base text-[#0d2a38]">Partager & Exporter le projet</h3>
+                <button onclick="closeModal('modal-export')" class="text-[#4a6a78] hover:text-[#0d2a38]"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <div class="p-5 space-y-4">
+                <div>
+                    <label class="block text-xs font-semibold text-[#0d2a38] mb-1.5">Code d'intégration Iframe</label>
+                    <div class="flex gap-2">
+                        <textarea id="export-iframe-code" readonly rows="3" class="flex-1 p-2.5 rounded-xl bg-[#f4f8fa] border border-[#d8e6ec] text-[11px] font-mono text-[#0d2a38] resize-none focus:outline-none"></textarea>
+                    </div>
+                    <button onclick="copyIframeCode()" class="mt-2 w-full py-2 rounded-xl bg-[#f0f5f7] hover:bg-[#e6eff3] text-[#0d2a38] text-xs font-medium flex items-center justify-center gap-2 transition border border-[#d8e6ec]">
+                        <i data-lucide="copy" class="w-3.5 h-3.5"></i> Copier le code iframe
+                    </button>
+                </div>
+                <div class="border-t border-[#d8e6ec] pt-4">
+                    <label class="block text-xs font-semibold text-[#0d2a38] mb-1.5">Sauvegarde complète du projet</label>
+                    <button onclick="exportProjectJSON()" class="w-full py-2.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-semibold flex items-center justify-center gap-2 transition">
+                        <i data-lucide="download" class="w-4 h-4"></i> Télécharger le fichier .JSON
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Conteneur de notification Toast -->
+    <div id="toast-container" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-[100] pointer-events-none"></div>
+
+    <!-- ======================= LOGIQUE JAVASCRIPT ======================= -->
+    <script>
+        /* =====================================================================
+           1. GÉNÉRATEUR DE PANORAMAS 360° PROCÉDURAUX (DEMO SANS DÉPENDANCE EXTERNE)
+           Crée des textures équirectangulaires réalistes stylisées en Canvas 2D
+        ===================================================================== */
+        function generateDemoPanorama(roomName, palette) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            // Plafond
+            const ceilGrad = ctx.createLinearGradient(0, 0, 0, 175);
+            ceilGrad.addColorStop(0, palette.ceilTop);
+            ceilGrad.addColorStop(1, palette.ceilBottom);
+            ctx.fillStyle = ceilGrad;
+            ctx.fillRect(0, 0, 1024, 175);
+
+            // Murs
+            const wallGrad = ctx.createLinearGradient(0, 175, 0, 355);
+            wallGrad.addColorStop(0, palette.wallTop);
+            wallGrad.addColorStop(1, palette.wallBottom);
+            ctx.fillStyle = wallGrad;
+            ctx.fillRect(0, 175, 1024, 180);
+
+            // Lignes architecturales / coins des murs
+            ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+            ctx.lineWidth = 3;
+            for (let x = 0; x <= 1024; x += 256) {
+                ctx.beginPath();
+                ctx.moveTo(x, 175);
+                ctx.lineTo(x, 355);
+                ctx.stroke();
+            }
+
+            // Plinthe
+            ctx.fillStyle = palette.trim;
+            ctx.fillRect(0, 345, 1024, 12);
+
+            // Sol (effet parquet / carrelage en perspective équirectangulaire simple)
+            const floorGrad = ctx.createLinearGradient(0, 355, 0, 512);
+            floorGrad.addColorStop(0, palette.floorTop);
+            floorGrad.addColorStop(1, palette.floorBottom);
+            ctx.fillStyle = floorGrad;
+            ctx.fillRect(0, 355, 1024, 157);
+
+            ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+            ctx.lineWidth = 1.5;
+            for (let y = 365; y < 512; y += 22) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(1024, y);
+                ctx.stroke();
+            }
+
+            // Grande baie vitrée simulée (vue mer/ciel)
+            ctx.fillStyle = palette.windowFrame;
+            ctx.fillRect(100, 195, 220, 145);
+            const skyGrad = ctx.createLinearGradient(0, 200, 0, 335);
+            skyGrad.addColorStop(0, '#38bdf8');
+            skyGrad.addColorStop(0.65, '#bae6fd');
+            skyGrad.addColorStop(0.66, '#0284c7');
+            skyGrad.addColorStop(1, '#0369a1');
+            ctx.fillStyle = skyGrad;
+            ctx.fillRect(108, 203, 204, 129);
+            // Montant central baie vitrée
+            ctx.fillStyle = palette.windowFrame;
+            ctx.fillRect(208, 203, 4, 129);
+
+            // Porte / Ouverture sur un autre mur
+            ctx.fillStyle = palette.door;
+            ctx.fillRect(620, 215, 78, 132);
+            ctx.strokeStyle = palette.trim;
+            ctx.lineWidth = 4;
+            ctx.strokeRect(620, 215, 78, 132);
+            ctx.fillStyle = '#e4e4e7';
+            ctx.beginPath();
+            ctx.arc(686, 282, 4, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Tableau déco
+            ctx.fillStyle = '#27272a';
+            ctx.fillRect(420, 225, 90, 58);
+            ctx.fillStyle = palette.accent;
+            ctx.fillRect(426, 231, 78, 46);
+
+            // Spot lumineux plafond
+            ctx.fillStyle = 'rgba(255,250,220,0.85)';
+            [256, 768].forEach(cx => {
+                ctx.beginPath();
+                ctx.ellipse(cx, 110, 16, 7, 0, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Discret watermark architectural du nom de la pièce
+            ctx.fillStyle = 'rgba(255,255,255,0.22)';
+            ctx.font = '600 22px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(roomName.toUpperCase() + ' • VUE 360° DÉMO', 512, 455);
+
+            return canvas.toDataURL('image/jpeg', 0.85);
+        }
+
+        /* =====================================================================
+           2. ÉTAT GLOBAL DE L'APPLICATION & DONNÉES DE DÉMONSTRATION
+        ===================================================================== */
+        const STORAGE_KEY = 'immotour360_state_v1';
+
+        const defaultState = {
+            agency: {
+                name: 'DCC Immobilier',
+                email: 's.medal@dccimmobilier.re',
+                phone: '0692 XX XX XX',
+                website: 'https://dccimmobilier.re',
+                address: '25 route de Petit, 82700 Montech',
+                color: '#f59300',
+                logoDataUrl: ''
+            },
+            properties: []
+        };
+
+        function createDemoProperty() {
+            const salonImg = generateDemoPanorama('Séjour Panoramique', {
+                ceilTop: '#e4e4e7', ceilBottom: '#d4d4d8',
+                wallTop: '#f4f4f5', wallBottom: '#d4d4d8',
+                trim: '#3f3f46',
+                floorTop: '#92400e', floorBottom: '#451a03',
+                windowFrame: '#18181b', door: '#52525b', accent: '#3b82f6'
+            });
+            const cuisineImg = generateDemoPanorama('Cuisine Américaine', {
+                ceilTop: '#e5e7eb', ceilBottom: '#cbd5e1',
+                wallTop: '#f1f5f9', wallBottom: '#cbd5e1',
+                trim: '#1e293b',
+                floorTop: '#475569', floorBottom: '#1e293b',
+                windowFrame: '#0f172a', door: '#64748b', accent: '#10b981'
+            });
+            const chambreImg = generateDemoPanorama('Suite Parentale', {
+                ceilTop: '#f5f5f4', ceilBottom: '#e7e5e4',
+                wallTop: '#e7e5e4', wallBottom: '#a8a29e',
+                trim: '#292524',
+                floorTop: '#78350f', floorBottom: '#451a03',
+                windowFrame: '#1c1917', door: '#44403c', accent: '#f59e0b'
+            });
+
+            return {
+                id: 'prop-demo-1',
+                title: 'Villa Horizon Vue Mer',
+                price: 540000,
+                surface: 142,
+                city: 'Saint-Leu, La Réunion',
+                description: 'Superbe villa T4 avec vue imprenable sur l’océan, prestations haut de gamme et climatisation intégrée.',
+                defaultSceneId: 'scene-salon',
+                scenes: [
+                    {
+                        id: 'scene-salon',
+                        name: 'Séjour Panoramique',
+                        imageUrl: salonImg,
+                        hotspots: [
+                            { id: 'hs-1', type: 'nav', targetSceneId: 'scene-cuisine', label: 'Cuisine Américaine', yaw: -65, pitch: -8 },
+                            { id: 'hs-2', type: 'info', title: 'Baie vitrée alu', description: 'Menuiserie aluminium double vitrage à galandage avec vue océan.', yaw: 112, pitch: -2 }
+                        ]
+                    },
+                    {
+                        id: 'scene-cuisine',
+                        name: 'Cuisine Américaine',
+                        imageUrl: cuisineImg,
+                        hotspots: [
+                            { id: 'hs-3', type: 'nav', targetSceneId: 'scene-salon', label: 'Retour au Séjour', yaw: 10, pitch: -8 },
+                            { id: 'hs-4', type: 'nav', targetSceneId: 'scene-chambre', label: 'Suite Parentale', yaw: -110, pitch: -8 },
+                            { id: 'hs-5', type: 'info', title: 'Climatisation réversible', description: 'Split Inverter basse consommation installé en 2024.', yaw: 60, pitch: 18 }
+                        ]
+                    },
+                    {
+                        id: 'scene-chambre',
+                        name: 'Suite Parentale',
+                        imageUrl: chambreImg,
+                        hotspots: [
+                            { id: 'hs-6', type: 'nav', targetSceneId: 'scene-cuisine', label: 'Vers la Cuisine', yaw: 0, pitch: -8 }
+                        ]
+                    }
+                ]
+            };
+        }
+
+        let appState = structuredClone(defaultState);
+        let activePropertyId = null;
+        let activeSceneId = null;
+        let editorTool = 'pan'; // 'pan' | 'nav' | 'info'
+        let isVisitorMode = false;
+        let pendingHotspotCoords = null;
+        let selectedHotspotId = null;
+        let isRepositioningHotspot = false;
+        let draggingHotspotId = null;
+        let didDragHotspot = false;
+        let dragHotspotStartX = 0, dragHotspotStartY = 0;
+
+        // Sauvegarde légère dans localStorage
+        function saveStateToStorage() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+            } catch (e) {
+                console.warn('localStorage plein (images 360° volumineuses). Pensez à exporter en JSON.');
+            }
+        }
+
+        function loadStateFromStorage() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && parsed.properties) {
+                        appState = parsed;
+                    }
+                }
+            } catch (e) {
+                console.warn('Impossible de lire localStorage:', e);
+            }
+            if (!appState.properties || appState.properties.length === 0) {
+                appState.properties = [createDemoProperty()];
+            }
+        }
+
+        /* =====================================================================
+           3. MOTEUR 360° THREE.JS
+        ===================================================================== */
+        let scene3D, camera3D, renderer3D, sphereMesh;
+        let lon = 0, lat = 0;
+        let targetFov = 65;
+        let isPointerDown = false;
+        let pointerDownX = 0, pointerDownY = 0;
+        let onPointerDownLon = 0, onPointerDownLat = 0;
+        let didDrag = false;
+        let animationFrameId = null;
+
+        function initThreeJS() {
+            const container = document.getElementById('viewer-canvas-container');
+            if (!container || renderer3D) return;
+
+            scene3D = new THREE.Scene();
+            camera3D = new THREE.PerspectiveCamera(65, container.clientWidth / container.clientHeight, 1, 1100);
+            camera3D.target = new THREE.Vector3(0, 0, 0);
+
+            const geometry = new THREE.SphereGeometry(500, 60, 40);
+            geometry.scale(-1, 1, 1); // Inversion pour voir l'intérieur de la sphère
+
+            const material = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            sphereMesh = new THREE.Mesh(geometry, material);
+            scene3D.add(sphereMesh);
+
+            renderer3D = new THREE.WebGLRenderer({ antialias: true });
+            renderer3D.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer3D.setSize(container.clientWidth, container.clientHeight);
+            container.appendChild(renderer3D.domElement);
+
+            // Événements souris / tactile
+            const dom = renderer3D.domElement;
+            dom.addEventListener('pointerdown', onViewerPointerDown);
+            window.addEventListener('pointermove', onViewerPointerMove);
+            window.addEventListener('pointerup', onViewerPointerUp);
+            dom.addEventListener('wheel', onViewerWheel, { passive: false });
+            window.addEventListener('resize', onViewerResize);
+
+            animate3D();
+        }
+
+        function loadSceneTexture(imageUrl) {
+            if (!sphereMesh) return;
+            const loader = new THREE.TextureLoader();
+            loader.load(imageUrl, (texture) => {
+                texture.minFilter = THREE.LinearFilter;
+                if (sphereMesh.material.map) {
+                    sphereMesh.material.map.dispose();
+                }
+                sphereMesh.material.map = texture;
+                sphereMesh.material.needsUpdate = true;
+            });
+        }
+
+        function onViewerResize() {
+            const container = document.getElementById('viewer-canvas-container');
+            if (!container || !camera3D || !renderer3D) return;
+            const w = container.clientWidth;
+            const h = container.clientHeight;
+            if (w === 0 || h === 0) return;
+            camera3D.aspect = w / h;
+            camera3D.updateProjectionMatrix();
+            renderer3D.setSize(w, h);
+        }
+
+        function onViewerPointerDown(e) {
+            isPointerDown = true;
+            didDrag = false;
+            pointerDownX = e.clientX;
+            pointerDownY = e.clientY;
+            onPointerDownLon = lon;
+            onPointerDownLat = lat;
+        }
+
+        function onViewerPointerMove(e) {
+            if (!isPointerDown) return;
+            const dx = e.clientX - pointerDownX;
+            const dy = e.clientY - pointerDownY;
+            if (Math.abs(dx) > 4 || Math.abs(dy) > 4) didDrag = true;
+            lon = (pointerDownX - e.clientX) * 0.16 + onPointerDownLon;
+            lat = (e.clientY - pointerDownY) * 0.16 + onPointerDownLat;
+        }
+
+        function onViewerPointerUp(e) {
+            if (!isPointerDown) return;
+            isPointerDown = false;
+
+            // Mode repositionnement d'un hotspot sélectionné
+            if (!didDrag && !isVisitorMode && isRepositioningHotspot && selectedHotspotId) {
+                const coords = getSphericalCoordsFromClient(e.clientX, e.clientY);
+                if (coords) {
+                    const hs = getActiveScene()?.hotspots.find(h => h.id === selectedHotspotId);
+                    if (hs) {
+                        hs.yaw = coords.yaw;
+                        hs.pitch = coords.pitch;
+                        saveStateToStorage();
+                        showToast('Position de la flèche mise à jour');
+                    }
+                }
+                stopRepositionMode();
+                return;
+            }
+
+            // Si simple clic en mode placement de hotspot
+            if (!didDrag && !isVisitorMode && (editorTool === 'nav' || editorTool === 'info')) {
+                const coords = getSphericalCoordsFromClient(e.clientX, e.clientY);
+                if (coords) {
+                    openCreateHotspotModal(coords.yaw, coords.pitch);
+                }
+            }
+        }
+
+        function getSphericalCoordsFromClient(clientX, clientY) {
+            const container = document.getElementById('viewer-canvas-container');
+            if (!container || !camera3D || !sphereMesh) return null;
+            const rect = container.getBoundingClientRect();
+            if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
+            const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+            const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+            const raycaster = new THREE.Raycaster();
+            raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera3D);
+            const intersects = raycaster.intersectObject(sphereMesh);
+            if (intersects.length > 0) {
+                const pt = intersects[0].point.clone().normalize();
+                return {
+                    pitch: THREE.MathUtils.radToDeg(Math.asin(pt.y)),
+                    yaw: THREE.MathUtils.radToDeg(Math.atan2(pt.z, pt.x))
+                };
+            }
+            return null;
+        }
+
+        // Glisser-déposer direct des hotspots sur la sphère 360° (en mode éditeur)
+        window.addEventListener('pointermove', (e) => {
+            if (!draggingHotspotId || isVisitorMode) return;
+            if (Math.abs(e.clientX - dragHotspotStartX) > 4 || Math.abs(e.clientY - dragHotspotStartY) > 4) {
+                didDragHotspot = true;
+            }
+            if (didDragHotspot) {
+                const coords = getSphericalCoordsFromClient(e.clientX, e.clientY);
+                if (coords) {
+                    const hs = getActiveScene()?.hotspots.find(h => h.id === draggingHotspotId);
+                    if (hs) {
+                        hs.yaw = coords.yaw;
+                        hs.pitch = coords.pitch;
+                    }
+                }
+            }
+        });
+
+        window.addEventListener('pointerup', () => {
+            if (!draggingHotspotId) return;
+            const el = document.querySelector(`[data-hsid="${draggingHotspotId}"]`);
+            if (el) el.classList.remove('dragging');
+            if (didDragHotspot) {
+                saveStateToStorage();
+                showToast('Flèche déplacée');
+            }
+            draggingHotspotId = null;
+        });
+
+        function onViewerWheel(e) {
+            e.preventDefault();
+            targetFov += e.deltaY * 0.04;
+            targetFov = THREE.MathUtils.clamp(targetFov, 40, 85);
+        }
+
+        function adjustZoom(delta) {
+            targetFov = THREE.MathUtils.clamp(targetFov + delta, 40, 85);
+        }
+
+        function resetCameraView() {
+            lon = 0;
+            lat = 0;
+            targetFov = 65;
+        }
+
+        function adjustZoom(delta) {
+            targetFov = THREE.MathUtils.clamp(targetFov + delta, 35, 95);
+        }
+
+        function resetCameraView() {
+            lon = 0;
+            lat = 0;
+            targetFov = 75;
+        }
+
+        function yawPitchToVec3(yawDeg, pitchDeg, radius = 480) {
+            const phi = THREE.MathUtils.degToRad(90 - pitchDeg);
+            const theta = THREE.MathUtils.degToRad(yawDeg);
+            return new THREE.Vector3(
+                radius * Math.sin(phi) * Math.cos(theta),
+                radius * Math.cos(phi),
+                radius * Math.sin(phi) * Math.sin(theta)
+            );
+        }
+
+        function animate3D() {
+            animationFrameId = requestAnimationFrame(animate3D);
+            if (!camera3D || !renderer3D) return;
+
+            lat = Math.max(-85, Math.min(85, lat));
+            const phi = THREE.MathUtils.degToRad(90 - lat);
+            const theta = THREE.MathUtils.degToRad(lon);
+
+            camera3D.target.x = 500 * Math.sin(phi) * Math.cos(theta);
+            camera3D.target.y = 500 * Math.cos(phi);
+            camera3D.target.z = 500 * Math.sin(phi) * Math.sin(theta);
+            camera3D.lookAt(camera3D.target);
+
+            if (Math.abs(camera3D.fov - targetFov) > 0.1) {
+                camera3D.fov += (targetFov - camera3D.fov) * 0.15;
+                camera3D.updateProjectionMatrix();
+            }
+
+            renderer3D.render(scene3D, camera3D);
+            updateProjectedHotspots();
+        }
+
+        /* =====================================================================
+           4. PROJECTION DES HOTSPOTS 3D -> 2D
+        ===================================================================== */
+        function updateProjectedHotspots() {
+            const layer = document.getElementById('hotspots-layer');
+            const container = document.getElementById('viewer-canvas-container');
+            if (!layer || !container || !camera3D) return;
+
+            const activeProp = getActiveProperty();
+            const activeScene = getActiveScene();
+            if (!activeProp || !activeScene) {
+                layer.innerHTML = '';
+                return;
+            }
+
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+
+            // S'assurer que les éléments DOM existent pour chaque hotspot
+            const existingIds = new Set(Array.from(layer.children).map(el => el.dataset.hsid));
+            const currentIds = new Set(activeScene.hotspots.map(h => h.id));
+
+            existingIds.forEach(id => {
+                if (!currentIds.has(id)) {
+                    const el = layer.querySelector(`[data-hsid="${id}"]`);
+                    if (el) el.remove();
+                }
+            });
+
+            activeScene.hotspots.forEach(hs => {
+                let el = layer.querySelector(`[data-hsid="${hs.id}"]`);
+                const labelText = hs.type === 'nav' ? (hs.label || 'Aller') : (hs.title || 'Info');
+                if (!el || el.dataset.hstype !== hs.type) {
+                    if (el) el.remove();
+                    el = document.createElement('button');
+                    el.dataset.hsid = hs.id;
+                    el.dataset.hstype = hs.type;
+                    el.className = 'hotspot-pin flex flex-col items-center gap-1 group';
+                    if (hs.type === 'nav') {
+                        el.innerHTML = `
+                            <div class="hotspot-icon w-10 h-10 rounded-full bg-emerald-500/90 text-white border-2 border-white shadow-xl flex items-center justify-center hotspot-pulse">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10l7-7m0 0l7 7m-7-7v18"/></svg>
+                            </div>
+                            <span class="hotspot-label px-2.5 py-0.5 rounded-full bg-surface-950/85 text-white text-[11px] font-medium border border-white/15 shadow whitespace-nowrap">${escapeHtml(labelText)}</span>
+                        `;
+                    } else {
+                        el.innerHTML = `
+                            <div class="hotspot-icon w-9 h-9 rounded-full bg-sky-500/90 text-white border-2 border-white shadow-xl flex items-center justify-center">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M12 2a10 10 0 100 20 10 10 0 000-20z"/></svg>
+                            </div>
+                            <span class="hotspot-label px-2.5 py-0.5 rounded-full bg-surface-950/85 text-sky-200 text-[11px] font-medium border border-sky-400/30 shadow whitespace-nowrap">${escapeHtml(labelText)}</span>
+                        `;
+                    }
+
+                    // Pointer down : en mode éditeur, permet le glisser-déposer direct du hotspot
+                    el.onpointerdown = (e) => {
+                        if (isVisitorMode) return;
+                        e.stopPropagation();
+                        draggingHotspotId = hs.id;
+                        didDragHotspot = false;
+                        dragHotspotStartX = e.clientX;
+                        dragHotspotStartY = e.clientY;
+                        el.classList.add('dragging');
+                        selectHotspot(hs.id);
+                    };
+
+                    el.onclick = (e) => {
+                        e.stopPropagation();
+                        if (didDragHotspot) {
+                            didDragHotspot = false;
+                            return;
+                        }
+                        if (!isVisitorMode) {
+                            selectHotspot(hs.id);
+                        } else if (hs.type === 'nav') {
+                            selectScene(hs.targetSceneId);
+                        } else {
+                            openInfoDisplay(hs.title, hs.description);
+                        }
+                    };
+                    layer.appendChild(el);
+                } else {
+                    const span = el.querySelector('.hotspot-label');
+                    if (span && span.textContent !== labelText) {
+                        span.textContent = labelText;
+                    }
+                }
+
+                el.classList.toggle('selected', !isVisitorMode && hs.id === selectedHotspotId);
+
+                const vec = yawPitchToVec3(hs.yaw, hs.pitch);
+                const projected = vec.clone().project(camera3D);
+
+                // Vérifier si le point est devant la caméra
+                if (projected.z < 1) {
+                    const x = (projected.x * 0.5 + 0.5) * width;
+                    const y = (-projected.y * 0.5 + 0.5) * height;
+                    el.style.display = 'flex';
+                    el.style.left = `${x}px`;
+                    el.style.top = `${y}px`;
+                } else {
+                    el.style.display = 'none';
+                }
+            });
+        }
+
+        /* =====================================================================
+           5. RENDU DU TABLEAU DE BORD
+        ===================================================================== */
+        function renderDashboard() {
+            const grid = document.getElementById('properties-grid');
+            const totalProps = appState.properties.length;
+            const totalScenes = appState.properties.reduce((acc, p) => acc + p.scenes.length, 0);
+
+            document.getElementById('stat-total-properties').textContent = totalProps;
+            document.getElementById('stat-total-scenes').textContent = totalScenes;
+
+            grid.innerHTML = appState.properties.map(prop => {
+                const coverScene = prop.scenes.find(s => s.id === prop.defaultSceneId) || prop.scenes[0];
+                const coverImg = coverScene ? coverScene.imageUrl : '';
+                const formattedPrice = Number(prop.price).toLocaleString('fr-FR') + ' €';
+
+                return `
+                    <div class="group bg-white border border-[#d8e6ec] hover:border-[#5da2b5] rounded-2xl overflow-hidden flex flex-col transition shadow-sm hover:shadow-xl">
+                        <div class="relative h-48 bg-[#e6f1f5] overflow-hidden">
+                            ${coverImg
+                                ? `<img src="${coverImg}" alt="${escapeHtml(prop.title)}" class="w-full h-full object-cover group-hover:scale-105 transition duration-500">`
+                                : `<div class="w-full h-full flex items-center justify-center text-[#5da2b5] text-xs">Aucune scène 360°</div>`
+                            }
+                            <div class="absolute inset-0 bg-gradient-to-t from-[#0d2a38]/80 via-transparent to-transparent"></div>
+                            <span class="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-white/90 backdrop-blur text-[11px] font-semibold text-[#0d2a38] border border-white/60 flex items-center gap-1.5 shadow-sm">
+                                <i data-lucide="camera" class="w-3 h-3 text-[#f59300]"></i> ${prop.scenes.length} scène${prop.scenes.length > 1 ? 's' : ''}
+                            </span>
+                            <button onclick="deleteProperty('${prop.id}')" class="absolute top-3 right-3 p-1.5 rounded-lg bg-white/85 hover:bg-red-500 text-red-600 hover:text-white transition opacity-0 group-hover:opacity-100 shadow-sm" title="Supprimer ce bien">
+                                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                            </button>
+                            <div class="absolute bottom-3 left-3 right-3 flex items-end justify-between">
+                                <span class="text-lg font-bold text-white drop-shadow">${formattedPrice}</span>
+                                <span class="text-xs font-semibold text-[#0d2a38] bg-white/90 px-2 py-0.5 rounded shadow-sm">${prop.surface} m²</span>
+                            </div>
+                        </div>
+                        <div class="p-4 flex-1 flex flex-col">
+                            <h3 class="font-bold text-base text-[#0d2a38] truncate">${escapeHtml(prop.title)}</h3>
+                            <p class="text-xs text-[#5da2b5] font-medium flex items-center gap-1 mt-1">
+                                <i data-lucide="map-pin" class="w-3.5 h-3.5 text-[#f59300]"></i> ${escapeHtml(prop.city)}
+                            </p>
+                            <p class="text-xs text-[#4a6a78] mt-2 line-clamp-2 flex-1">${escapeHtml(prop.description || 'Visite virtuelle 360° interactive prête à être partagée.')}</p>
+                            <div class="grid grid-cols-2 gap-2 mt-4 pt-3 border-t border-[#e6eff3]">
+                                <button onclick="openEditor('${prop.id}', false)" class="py-2 px-3 rounded-xl bg-[#f0f5f7] hover:bg-[#e6eff3] text-[#0d2a38] text-xs font-semibold flex items-center justify-center gap-1.5 transition border border-[#d8e6ec]">
+                                    <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-[#5da2b5]"></i> Éditeur
+                                </button>
+                                <button onclick="openEditor('${prop.id}', true)" class="py-2 px-3 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition shadow-sm">
+                                    <i data-lucide="play" class="w-3.5 h-3.5"></i> Visiter
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            lucide.createIcons();
+        }
+
+        /* =====================================================================
+           6. NAVIGATION & GESTION DES BIENS / SCÈNES
+        ===================================================================== */
+        function getActiveProperty() {
+            return appState.properties.find(p => p.id === activePropertyId) || null;
+        }
+
+        function getActiveScene() {
+            const prop = getActiveProperty();
+            if (!prop) return null;
+            return prop.scenes.find(s => s.id === activeSceneId) || prop.scenes[0] || null;
+        }
+
+        function openEditor(propertyId, visitorMode = false) {
+            activePropertyId = propertyId;
+            const prop = getActiveProperty();
+            if (!prop) return;
+
+            activeSceneId = prop.defaultSceneId || (prop.scenes[0] && prop.scenes[0].id) || null;
+
+            document.getElementById('dashboard-view').classList.add('hidden');
+            document.getElementById('main-header').classList.add('hidden');
+            document.getElementById('studio-view').classList.remove('hidden');
+            document.getElementById('studio-view').classList.add('flex');
+
+            initThreeJS();
+            setTimeout(() => onViewerResize(), 50);
+
+            document.getElementById('editor-property-title').textContent = prop.title;
+            document.getElementById('visitor-title').textContent = prop.title;
+            document.getElementById('visitor-price').textContent = Number(prop.price).toLocaleString('fr-FR') + ' €';
+            document.getElementById('visitor-meta').textContent = `${prop.surface} m² • ${prop.city}`;
+
+            toggleVisitorMode(visitorMode);
+            if (activeSceneId) selectScene(activeSceneId);
+            renderScenesList();
+            renderHotspotsList();
+            renderVisitorThumbnails();
+            lucide.createIcons();
+        }
+
+        function exitToDashboard() {
+            activePropertyId = null;
+            activeSceneId = null;
+            isVisitorMode = false;
+            setEditorTool('pan');
+
+            document.getElementById('studio-view').classList.add('hidden');
+            document.getElementById('studio-view').classList.remove('flex');
+            document.getElementById('main-header').classList.remove('hidden');
+            document.getElementById('dashboard-view').classList.remove('hidden');
+            renderDashboard();
+        }
+
+        function selectScene(sceneId) {
+            const prop = getActiveProperty();
+            if (!prop) return;
+            const target = prop.scenes.find(s => s.id === sceneId);
+            if (!target) return;
+
+            activeSceneId = sceneId;
+            selectedHotspotId = null;
+            stopRepositionMode();
+            document.getElementById('editor-active-scene-label').textContent = target.name;
+            document.getElementById('hotspots-layer').innerHTML = '';
+            loadSceneTexture(target.imageUrl);
+            renderScenesList();
+            renderHotspotsList();
+            renderHotspotInspector();
+            renderVisitorThumbnails();
+        }
+
+        function toggleVisitorMode(enable) {
+            isVisitorMode = enable;
+            setEditorTool('pan');
+            stopRepositionMode();
+            if (enable) deselectHotspot();
+
+            document.getElementById('editor-topbar').classList.toggle('hidden', enable);
+            document.getElementById('editor-left-sidebar').classList.toggle('md:flex', !enable);
+            document.getElementById('editor-right-sidebar').classList.toggle('lg:flex', !enable);
+            document.getElementById('visitor-topbar').classList.toggle('hidden', !enable);
+            document.getElementById('visitor-bottombar').classList.toggle('hidden', !enable);
+            document.getElementById('viewer-controls-hud').classList.toggle('hidden', enable);
+
+            setTimeout(() => onViewerResize(), 50);
+            if (enable) renderVisitorThumbnails();
+        }
+
+        function setEditorTool(tool) {
+            editorTool = tool;
+            const container = document.getElementById('viewer-canvas-container');
+            const banner = document.getElementById('placement-banner');
+            const bannerText = document.getElementById('placement-banner-text');
+            const bannerDot = document.getElementById('placement-banner-dot');
+
+            ['pan', 'nav', 'info'].forEach(t => {
+                const btn = document.getElementById(`tool-${t}`);
+                if (!btn) return;
+                if (t === tool) {
+                    btn.classList.add('bg-[#0d2a38]', 'text-white');
+                    btn.classList.remove('text-[#4a6a78]');
+                } else {
+                    btn.classList.remove('bg-[#0d2a38]', 'text-white');
+                    btn.classList.add('text-[#4a6a78]');
+                }
+            });
+
+            if (tool === 'pan') {
+                container.classList.remove('placing-hotspot');
+                banner.classList.add('hidden');
+            } else {
+                container.classList.add('placing-hotspot');
+                banner.classList.remove('hidden');
+                if (tool === 'nav') {
+                    bannerDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse';
+                    bannerText.textContent = 'Cliquez dans la vue 360° pour placer une flèche de navigation';
+                } else {
+                    bannerDot.className = 'w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse';
+                    bannerText.textContent = 'Cliquez dans la vue 360° pour placer un point d’information';
+                }
+            }
+        }
+
+        function renderScenesList() {
+            const prop = getActiveProperty();
+            const list = document.getElementById('scenes-list');
+            if (!prop || !list) return;
+
+            document.getElementById('scene-count-badge').textContent = prop.scenes.length;
+
+            list.innerHTML = prop.scenes.map(scene => {
+                const isActive = scene.id === activeSceneId;
+                const isDefault = scene.id === prop.defaultSceneId;
+                return `
+                    <div onclick="selectScene('${scene.id}')" class="p-2 rounded-xl border cursor-pointer transition flex items-center gap-2.5 group ${isActive ? 'bg-[#e6f1f5] border-[#5da2b5]' : 'bg-[#f4f8fa] border-[#d8e6ec] hover:border-[#bdd2dc]'}">
+                        <img src="${scene.imageUrl}" class="w-12 h-9 rounded-lg object-cover shrink-0 bg-[#0d2a38]">
+                        <div class="flex-1 min-w-0">
+                            <p class="text-xs font-semibold text-[#0d2a38] truncate">${escapeHtml(scene.name)}</p>
+                            <p class="text-[10px] text-[#4a6a78]">${scene.hotspots.length} hotspot${scene.hotspots.length > 1 ? 's' : ''}${isDefault ? ' • Départ' : ''}</p>
+                        </div>
+                        <div class="flex flex-col gap-1 opacity-0 group-hover:opacity-100 transition">
+                            <button onclick="event.stopPropagation(); renameScene('${scene.id}')" class="p-1 text-[#4a6a78] hover:text-[#0d2a38]" title="Renommer"><i data-lucide="pencil" class="w-3 h-3"></i></button>
+                            <button onclick="event.stopPropagation(); setDefaultScene('${scene.id}')" class="p-1 ${isDefault ? 'text-[#f59300]' : 'text-[#4a6a78] hover:text-[#f59300]'}" title="Définir comme vue de départ"><i data-lucide="star" class="w-3 h-3"></i></button>
+                            ${prop.scenes.length > 1 ? `<button onclick="event.stopPropagation(); deleteScene('${scene.id}')" class="p-1 text-[#4a6a78] hover:text-red-500" title="Supprimer"><i data-lucide="trash-2" class="w-3 h-3"></i></button>` : ''}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            lucide.createIcons();
+        }
+
+        function renderHotspotsList() {
+            const activeScene = getActiveScene();
+            const list = document.getElementById('hotspots-list');
+            if (!activeScene || !list) return;
+
+            document.getElementById('hotspot-count-badge').textContent = activeScene.hotspots.length;
+
+            if (activeScene.hotspots.length === 0) {
+                list.innerHTML = `<div class="p-4 text-center text-xs text-[#4a6a78]">Aucun hotspot sur cette scène.</div>`;
+                return;
+            }
+
+            list.innerHTML = activeScene.hotspots.map(hs => {
+                const isNav = hs.type === 'nav';
+                const isSel = hs.id === selectedHotspotId;
+                return `
+                    <div onclick="selectHotspot('${hs.id}')" class="p-2.5 rounded-xl border cursor-pointer flex items-center justify-between gap-2 transition ${isSel ? 'bg-[#e6f1f5] border-[#5da2b5]' : 'bg-[#f4f8fa] border-[#d8e6ec] hover:border-[#bdd2dc]'}">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <span class="w-6 h-6 rounded-lg shrink-0 flex items-center justify-center ${isNav ? 'bg-emerald-500/15 text-emerald-600' : 'bg-sky-500/15 text-sky-600'}">
+                                <i data-lucide="${isNav ? 'arrow-up-circle' : 'info'}" class="w-3.5 h-3.5"></i>
+                            </span>
+                            <div class="min-w-0">
+                                <p class="text-xs font-semibold text-[#0d2a38] truncate">${escapeHtml(isNav ? (hs.label || 'Navigation') : (hs.title || 'Info'))}</p>
+                                <p class="text-[10px] text-[#4a6a78]">${isNav ? 'Flèche navigation' : 'Point d’info'}</p>
+                            </div>
+                        </div>
+                        <button onclick="event.stopPropagation(); deleteHotspot('${hs.id}')" class="p-1.5 rounded-lg text-[#4a6a78] hover:text-red-600 hover:bg-red-500/10 transition" title="Supprimer">
+                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                        </button>
+                    </div>
+                `;
+            }).join('');
+            lucide.createIcons();
+        }
+
+        function selectHotspot(hsId) {
+            selectedHotspotId = hsId;
+            renderHotspotsList();
+            renderHotspotInspector();
+        }
+
+        function deselectHotspot() {
+            selectedHotspotId = null;
+            stopRepositionMode();
+            renderHotspotsList();
+            renderHotspotInspector();
+        }
+
+        function renderHotspotInspector() {
+            const panel = document.getElementById('hotspot-inspector');
+            if (!panel) return;
+            const activeScene = getActiveScene();
+            const activeProp = getActiveProperty();
+            const hs = activeScene?.hotspots.find(h => h.id === selectedHotspotId);
+
+            if (!hs || isVisitorMode) {
+                panel.classList.add('hidden');
+                return;
+            }
+
+            panel.classList.remove('hidden');
+            document.getElementById('insp-type').value = hs.type;
+            document.getElementById('insp-nav-group').classList.toggle('hidden', hs.type !== 'nav');
+            document.getElementById('insp-info-group').classList.toggle('hidden', hs.type === 'nav');
+
+            if (hs.type === 'nav') {
+                const select = document.getElementById('insp-target');
+                const otherScenes = activeProp ? activeProp.scenes.filter(s => s.id !== activeSceneId) : [];
+                select.innerHTML = otherScenes.map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+                if (hs.targetSceneId && otherScenes.some(s => s.id === hs.targetSceneId)) {
+                    select.value = hs.targetSceneId;
+                } else if (otherScenes.length > 0) {
+                    select.value = otherScenes[0].id;
+                    hs.targetSceneId = otherScenes[0].id;
+                }
+                document.getElementById('insp-label').value = hs.label || '';
+            } else {
+                document.getElementById('insp-title').value = hs.title || '';
+                document.getElementById('insp-desc').value = hs.description || '';
+            }
+            lucide.createIcons();
+        }
+
+        function updateSelectedHotspotField(field, value) {
+            const hs = getActiveScene()?.hotspots.find(h => h.id === selectedHotspotId);
+            if (!hs) return;
+            hs[field] = value;
+
+            if (field === 'type') {
+                if (value === 'nav') {
+                    const otherScenes = getActiveProperty()?.scenes.filter(s => s.id !== activeSceneId) || [];
+                    hs.targetSceneId = hs.targetSceneId || (otherScenes[0] ? otherScenes[0].id : '');
+                    hs.label = hs.label || hs.title || (otherScenes[0] ? `Vers ${otherScenes[0].name}` : 'Aller');
+                } else {
+                    hs.title = hs.title || hs.label || 'Information';
+                    hs.description = hs.description || '';
+                }
+                renderHotspotInspector();
+            }
+
+            saveStateToStorage();
+            renderHotspotsList();
+        }
+
+        function startRepositionMode() {
+            if (!selectedHotspotId) return;
+            setEditorTool('pan');
+            isRepositioningHotspot = true;
+            document.getElementById('viewer-canvas-container').classList.add('repositioning-hotspot');
+            const banner = document.getElementById('placement-banner');
+            banner.classList.remove('hidden');
+            document.getElementById('placement-banner-dot').className = 'w-2.5 h-2.5 rounded-full bg-brand animate-pulse';
+            document.getElementById('placement-banner-text').textContent = 'Cliquez à l’endroit souhaité pour déplacer cette flèche';
+        }
+
+        function stopRepositionMode() {
+            isRepositioningHotspot = false;
+            const container = document.getElementById('viewer-canvas-container');
+            if (container) container.classList.remove('repositioning-hotspot');
+            if (editorTool === 'pan') {
+                const banner = document.getElementById('placement-banner');
+                if (banner) banner.classList.add('hidden');
+            }
+        }
+
+        function deleteSelectedHotspot() {
+            if (!selectedHotspotId) return;
+            deleteHotspot(selectedHotspotId);
+        }
+
+        function renderVisitorThumbnails() {
+            const prop = getActiveProperty();
+            const container = document.getElementById('visitor-thumbnails');
+            if (!prop || !container) return;
+
+            container.innerHTML = prop.scenes.map(scene => {
+                const isActive = scene.id === activeSceneId;
+                return `
+                    <button onclick="selectScene('${scene.id}')" class="relative shrink-0 rounded-xl overflow-hidden border-2 transition ${isActive ? 'border-brand scale-105' : 'border-transparent opacity-75 hover:opacity-100'}">
+                        <img src="${scene.imageUrl}" class="w-20 h-12 object-cover">
+                        <span class="absolute inset-x-0 bottom-0 bg-black/70 text-white text-[9px] font-medium px-1 py-0.5 truncate">${escapeHtml(scene.name)}</span>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        /* =====================================================================
+           7. IMPORT PHOTOS 360° & CRUD BIENS / SCÈNES / HOTSPOTS
+        ===================================================================== */
+        function handleSceneUpload(event) {
+            const files = event.target.files;
+            const prop = getActiveProperty();
+            if (!prop || !files || files.length === 0) return;
+
+            Array.from(files).forEach(file => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const cleanName = file.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
+                    const newScene = {
+                        id: 'scene-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+                        name: cleanName || 'Nouvelle pièce',
+                        imageUrl: e.target.result,
+                        hotspots: []
+                    };
+                    prop.scenes.push(newScene);
+                    if (!prop.defaultSceneId) prop.defaultSceneId = newScene.id;
+                    saveStateToStorage();
+                    selectScene(newScene.id);
+                    showToast(`Scène "${newScene.name}" ajoutée`);
+                };
+                reader.readAsDataURL(file);
+            });
+            event.target.value = '';
+        }
+
+        function renameScene(sceneId) {
+            const prop = getActiveProperty();
+            const scene = prop?.scenes.find(s => s.id === sceneId);
+            if (!scene) return;
+            const newName = prompt('Nouveau nom pour cette pièce :', scene.name);
+            if (newName && newName.trim()) {
+                scene.name = newName.trim();
+                saveStateToStorage();
+                renderScenesList();
+                renderVisitorThumbnails();
+                if (scene.id === activeSceneId) {
+                    document.getElementById('editor-active-scene-label').textContent = scene.name;
+                }
+            }
+        }
+
+        function setDefaultScene(sceneId) {
+            const prop = getActiveProperty();
+            if (!prop) return;
+            prop.defaultSceneId = sceneId;
+            saveStateToStorage();
+            renderScenesList();
+            showToast('Vue de départ mise à jour');
+        }
+
+        function deleteScene(sceneId) {
+            const prop = getActiveProperty();
+            if (!prop || prop.scenes.length <= 1) return;
+            prop.scenes = prop.scenes.filter(s => s.id !== sceneId);
+            if (prop.defaultSceneId === sceneId) prop.defaultSceneId = prop.scenes[0].id;
+            if (activeSceneId === sceneId) selectScene(prop.scenes[0].id);
+            saveStateToStorage();
+            renderScenesList();
+            renderVisitorThumbnails();
+            showToast('Scène supprimée');
+        }
+
+        function openCreateHotspotModal(yaw, pitch) {
+            pendingHotspotCoords = { yaw, pitch };
+            const isNav = editorTool === 'nav';
+
+            document.getElementById('modal-hotspot-title').textContent = isNav ? 'Ajouter une flèche de navigation' : 'Ajouter un point d’information';
+            document.getElementById('hotspot-nav-fields').classList.toggle('hidden', !isNav);
+            document.getElementById('hotspot-info-fields').classList.toggle('hidden', isNav);
+
+            if (isNav) {
+                const prop = getActiveProperty();
+                const select = document.getElementById('hs-target-scene');
+                const otherScenes = prop.scenes.filter(s => s.id !== activeSceneId);
+                select.innerHTML = otherScenes.map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+                if (otherScenes.length === 0) {
+                    showToast('Importez au moins 2 pièces pour créer une navigation');
+                    setEditorTool('pan');
+                    return;
+                }
+                document.getElementById('hs-nav-label').value = `Vers ${otherScenes[0].name}`;
+            } else {
+                document.getElementById('hs-info-title').value = '';
+                document.getElementById('hs-info-desc').value = '';
+            }
+
+            document.getElementById('modal-hotspot').classList.remove('hidden');
+        }
+
+        function confirmCreateHotspot(event) {
+            event.preventDefault();
+            const scene = getActiveScene();
+            if (!scene || !pendingHotspotCoords) return;
+
+            const newId = 'hs-' + Date.now();
+            if (editorTool === 'nav') {
+                const targetSceneId = document.getElementById('hs-target-scene').value;
+                const label = document.getElementById('hs-nav-label').value.trim() || 'Suivant';
+                scene.hotspots.push({
+                    id: newId,
+                    type: 'nav',
+                    targetSceneId,
+                    label,
+                    yaw: pendingHotspotCoords.yaw,
+                    pitch: pendingHotspotCoords.pitch
+                });
+            } else {
+                const title = document.getElementById('hs-info-title').value.trim() || 'Information';
+                const description = document.getElementById('hs-info-desc').value.trim();
+                scene.hotspots.push({
+                    id: newId,
+                    type: 'info',
+                    title,
+                    description,
+                    yaw: pendingHotspotCoords.yaw,
+                    pitch: pendingHotspotCoords.pitch
+                });
+            }
+
+            selectedHotspotId = newId;
+            saveStateToStorage();
+            renderHotspotsList();
+            renderHotspotInspector();
+            renderScenesList();
+            closeModal('modal-hotspot');
+            setEditorTool('pan');
+            showToast('Hotspot ajouté et sélectionné');
+        }
+
+        function deleteHotspot(hsId) {
+            const scene = getActiveScene();
+            if (!scene) return;
+            scene.hotspots = scene.hotspots.filter(h => h.id !== hsId);
+            if (selectedHotspotId === hsId) {
+                selectedHotspotId = null;
+                stopRepositionMode();
+            }
+            saveStateToStorage();
+            renderHotspotsList();
+            renderHotspotInspector();
+            renderScenesList();
+            showToast('Hotspot supprimé');
+        }
+
+        // Raccourci clavier Suppr / Delete pour effacer le hotspot sélectionné
+        window.addEventListener('keydown', (e) => {
+            if (isVisitorMode || !selectedHotspotId) return;
+            const tag = document.activeElement?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+            if (e.key === 'Delete' || e.key === 'Backspace') {
+                e.preventDefault();
+                deleteSelectedHotspot();
+            } else if (e.key === 'Escape') {
+                deselectHotspot();
+            }
+        });
+
+        function openNewPropertyModal() {
+            document.getElementById('form-property').reset();
+            document.getElementById('modal-property').classList.remove('hidden');
+        }
+
+        function saveNewProperty(event) {
+            event.preventDefault();
+            const title = document.getElementById('prop-title').value.trim();
+            const price = Number(document.getElementById('prop-price').value);
+            const surface = Number(document.getElementById('prop-surface').value);
+            const city = document.getElementById('prop-city').value.trim();
+            const description = document.getElementById('prop-desc').value.trim();
+
+            const firstSceneId = 'scene-' + Date.now();
+            const defaultImg = generateDemoPanorama('Pièce principale', {
+                ceilTop: '#e4e4e7', ceilBottom: '#d4d4d8',
+                wallTop: '#f4f4f5', wallBottom: '#d4d4d8',
+                trim: '#3f3f46',
+                floorTop: '#52525b', floorBottom: '#27272a',
+                windowFrame: '#18181b', door: '#52525b', accent: appState.agency.color
+            });
+
+            const newProp = {
+                id: 'prop-' + Date.now(),
+                title, price, surface, city, description,
+                defaultSceneId: firstSceneId,
+                scenes: [{ id: firstSceneId, name: 'Pièce principale', imageUrl: defaultImg, hotspots: [] }]
+            };
+
+            appState.properties.unshift(newProp);
+            saveStateToStorage();
+            closeModal('modal-property');
+            openEditor(newProp.id, false);
+            showToast('Bien créé ! Importez vos photos 360°.');
+        }
+
+        function deleteProperty(propId) {
+            appState.properties = appState.properties.filter(p => p.id !== propId);
+            saveStateToStorage();
+            renderDashboard();
+            showToast('Bien supprimé');
+        }
+
+        /* =====================================================================
+           8. BRANDING, MODALES, EXPORT/IMPORT JSON & IFRAME
+        ===================================================================== */
+        let pendingLogoDataUrl = null;
+
+        function getDccDefaultLogoSvg(sizeClass = 'w-11 h-11', clipId = 'dcc-logo-clip') {
+            return `<svg class="${sizeClass} drop-shadow-sm" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Logo DCC Immobilier">
+                <defs>
+                    <clipPath id="${clipId}">
+                        <circle cx="50" cy="50" r="46"/>
+                    </clipPath>
+                </defs>
+                <circle cx="50" cy="50" r="46" fill="#ffffff"/>
+                <g clip-path="url(#${clipId})">
+                    <circle cx="66" cy="27" r="14.5" fill="#f59300"/>
+                    <path d="M56.5 28.5 A10 10 0 0 1 63 19" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round" fill="none"/>
+                    <path d="M0 54 Q26 42 52 52 T100 44 L100 100 L0 100 Z" fill="#7ab8c7"/>
+                    <path d="M13 66 L13 52 L30 38 L47 52 L47 66 Z" fill="#ffffff"/>
+                    <path d="M35 44 L35 37 L41 37 L41 48 Z" fill="#0d2a38"/>
+                    <path d="M9 54 L30 36 L51 54" stroke="#0d2a38" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                    <rect x="25.5" y="51" width="3.8" height="3.8" rx="0.5" fill="#0d2a38"/>
+                    <rect x="30.7" y="51" width="3.8" height="3.8" rx="0.5" fill="#0d2a38"/>
+                    <rect x="25.5" y="56.2" width="3.8" height="3.8" rx="0.5" fill="#0d2a38"/>
+                    <rect x="30.7" y="56.2" width="3.8" height="3.8" rx="0.5" fill="#0d2a38"/>
+                    <path d="M0 68 Q28 54 55 64 T100 56 L100 100 L0 100 Z" fill="#5da2b5"/>
+                    <path d="M0 70 Q28 56 55 66 T100 58" stroke="#ffffff" stroke-width="3" fill="none"/>
+                    <path d="M0 80 Q28 66 56 76 T100 68 L100 100 L0 100 Z" fill="#0d2a38"/>
+                    <circle cx="28" cy="82" r="2.2" fill="#ffffff"/>
+                    <circle cx="38" cy="85" r="4.8" fill="#ffffff"/>
+                    <circle cx="51" cy="88" r="2.5" fill="#ffffff"/>
+                    <circle cx="62" cy="89" r="1.4" fill="#ffffff"/>
+                </g>
+                <circle cx="50" cy="50" r="46" stroke="#0d2a38" stroke-width="4.2" fill="none"/>
+            </svg>`;
+        }
+
+        function applyBranding() {
+            const { name, email, phone, website, address, color, logoDataUrl } = appState.agency;
+            document.documentElement.style.setProperty('--brand-color', color || '#f59300');
+            document.documentElement.style.setProperty('--brand-color-hover', color || '#db8300');
+            document.getElementById('header-agency-name').textContent = name || 'DCC Immobilier';
+            const headerSite = document.getElementById('header-agency-website');
+            if (headerSite) {
+                headerSite.href = website || 'https://dccimmobilier.re';
+                headerSite.textContent = (website || 'https://dccimmobilier.re').replace(/^https?:\/\//, '') + ' • Studio 360°';
+            }
+
+            // Logo dans l'en-tête et dans l'overlay visiteur
+            const headerLogo = document.getElementById('header-logo-container');
+            const visitorLogo = document.getElementById('visitor-logo-container');
+            if (logoDataUrl) {
+                if (headerLogo) {
+                    headerLogo.innerHTML = `<img src="${logoDataUrl}" alt="${escapeHtml(name)}" class="h-11 w-11 rounded-full object-contain bg-white border border-[#d8e6ec] shadow-sm">`;
+                }
+                if (visitorLogo) {
+                    visitorLogo.classList.remove('hidden');
+                    visitorLogo.innerHTML = `<img src="${logoDataUrl}" alt="${escapeHtml(name)}" class="h-10 w-10 rounded-full object-contain bg-white border border-[#d8e6ec]">`;
+                }
+            } else {
+                if (headerLogo) {
+                    headerLogo.innerHTML = getDccDefaultLogoSvg('w-11 h-11', 'dcc-logo-clip-hdr');
+                }
+                if (visitorLogo) {
+                    visitorLogo.classList.remove('hidden');
+                    visitorLogo.innerHTML = getDccDefaultLogoSvg('w-10 h-10', 'dcc-logo-clip-vis');
+                }
+            }
+
+            document.getElementById('visitor-agency-badge').textContent = name || 'DCC Immobilier';
+            document.getElementById('contact-agency-name').textContent = name || 'DCC Immobilier';
+            document.getElementById('contact-agency-phone').querySelector('span').textContent = phone || 'Non renseigné';
+            document.getElementById('contact-agency-email').querySelector('span').textContent = email || 'Non renseigné';
+            const addrEl = document.getElementById('contact-agency-address');
+            if (addrEl) addrEl.querySelector('span').textContent = address || '25 route de Petit, 82700 Montech';
+            const siteEl = document.getElementById('contact-agency-website');
+            if (siteEl) {
+                siteEl.href = website || 'https://dccimmobilier.re';
+                siteEl.querySelector('span').textContent = (website || 'https://dccimmobilier.re').replace(/^https?:\/\//, '');
+            }
+        }
+
+        function handleLogoUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                pendingLogoDataUrl = e.target.result;
+                const preview = document.getElementById('settings-logo-preview');
+                if (preview) {
+                    preview.innerHTML = `<img src="${pendingLogoDataUrl}" class="w-full h-full object-contain bg-white p-0.5">`;
+                }
+            };
+            reader.readAsDataURL(file);
+            event.target.value = '';
+        }
+
+        function removeCustomLogo() {
+            pendingLogoDataUrl = '';
+            const preview = document.getElementById('settings-logo-preview');
+            if (preview) {
+                preview.innerHTML = `<i data-lucide="image" class="w-5 h-5 text-slate-600"></i>`;
+                lucide.createIcons();
+            }
+        }
+
+        function openSettingsModal() {
+            pendingLogoDataUrl = appState.agency.logoDataUrl || '';
+            document.getElementById('set-agency-name').value = appState.agency.name || 'DCC Immobilier';
+            document.getElementById('set-agency-email').value = appState.agency.email || 's.medal@dccimmobilier.re';
+            document.getElementById('set-agency-phone').value = appState.agency.phone || '0692 XX XX XX';
+            document.getElementById('set-agency-website').value = appState.agency.website || 'https://dccimmobilier.re';
+            document.getElementById('set-agency-address').value = appState.agency.address || '25 route de Petit, 82700 Montech';
+            document.getElementById('set-agency-color').value = appState.agency.color || '#f59300';
+            const preview = document.getElementById('settings-logo-preview');
+            if (preview) {
+                if (pendingLogoDataUrl) {
+                    preview.innerHTML = `<img src="${pendingLogoDataUrl}" class="w-full h-full object-contain bg-white p-0.5">`;
+                } else {
+                    preview.innerHTML = getDccDefaultLogoSvg('w-10 h-10', 'dcc-logo-clip-set');
+                }
+            }
+            document.getElementById('modal-settings').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function setColorPreset(hex) {
+            document.getElementById('set-agency-color').value = hex;
+        }
+
+        function saveSettings(event) {
+            event.preventDefault();
+            appState.agency.name = document.getElementById('set-agency-name').value.trim() || 'DCC Immobilier';
+            appState.agency.email = document.getElementById('set-agency-email').value.trim();
+            appState.agency.phone = document.getElementById('set-agency-phone').value.trim();
+            appState.agency.website = document.getElementById('set-agency-website').value.trim() || 'https://dccimmobilier.re';
+            appState.agency.address = document.getElementById('set-agency-address').value.trim();
+            appState.agency.color = document.getElementById('set-agency-color').value;
+            if (pendingLogoDataUrl !== null) {
+                appState.agency.logoDataUrl = pendingLogoDataUrl;
+            }
+            saveStateToStorage();
+            applyBranding();
+            closeModal('modal-settings');
+            showToast('Paramètres de l’agence enregistrés');
+        }
+
+        function openInfoDisplay(title, desc) {
+            document.getElementById('info-display-title').textContent = title || 'Information';
+            document.getElementById('info-display-desc').textContent = desc || '';
+            document.getElementById('modal-info-display').classList.remove('hidden');
+        }
+
+        function openContactModal() {
+            applyBranding();
+            document.getElementById('modal-contact').classList.remove('hidden');
+        }
+
+        function submitContactForm(event) {
+            event.preventDefault();
+            closeModal('modal-contact');
+            showToast('Demande de visite envoyée à l’agent !');
+        }
+
+        function openExportModal() {
+            const prop = getActiveProperty();
+            const iframe = `<iframe src="${window.location.href}" width="100%" height="550" style="border:0;border-radius:12px;" allowfullscreen allow="gyroscope; accelerometer"></iframe>`;
+            document.getElementById('export-iframe-code').value = iframe;
+            document.getElementById('modal-export').classList.remove('hidden');
+        }
+
+        function copyIframeCode() {
+            const textarea = document.getElementById('export-iframe-code');
+            textarea.select();
+            document.execCommand('copy');
+            showToast('Code d’intégration iframe copié !');
+        }
+
+        function exportProjectJSON() {
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(appState));
+            const dlAnchorElem = document.createElement('a');
+            dlAnchorElem.setAttribute("href", dataStr);
+            dlAnchorElem.setAttribute("download", `immotour-360-projet-${new Date().toISOString().slice(0,10)}.json`);
+            document.body.appendChild(dlAnchorElem);
+            dlAnchorElem.click();
+            dlAnchorElem.remove();
+            showToast('Fichier JSON téléchargé');
+        }
+
+        function importProjectJSON(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const parsed = JSON.parse(e.target.result);
+                    if (parsed && parsed.properties) {
+                        appState = parsed;
+                        saveStateToStorage();
+                        applyBranding();
+                        renderDashboard();
+                        showToast('Projet JSON importé avec succès !');
+                    } else {
+                        showToast('Format de fichier JSON invalide');
+                    }
+                } catch (err) {
+                    showToast('Erreur lors de la lecture du JSON');
+                }
+            };
+            reader.readAsText(file);
+            event.target.value = '';
+        }
+
+        function closeModal(id) {
+            document.getElementById(id).classList.add('hidden');
+        }
+
+        function showToast(message) {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = 'toast-anim bg-[#0d2a38] border border-[#5da2b5]/40 text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-2xl mb-2';
+            toast.textContent = message;
+            container.appendChild(toast);
+            setTimeout(() => toast.remove(), 3000);
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str).replace(/[&<>"']/g, s => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[s]));
+        }
+
+        /* =====================================================================
+           9. INITIALISATION
+        ===================================================================== */
+        window.addEventListener('DOMContentLoaded', () => {
+            loadStateFromStorage();
+            applyBranding();
+            renderDashboard();
+            lucide.createIcons();
+
+            // Support Drag & Drop direct sur la zone d'import
+            const dropzone = document.getElementById('dropzone-360');
+            if (dropzone) {
+                dropzone.addEventListener('dragover', (e) => {
+                    e.preventDefault();
+                    dropzone.classList.add('border-brand', 'bg-brand/10');
+                });
+                dropzone.addEventListener('dragleave', () => {
+                    dropzone.classList.remove('border-brand', 'bg-brand/10');
+                });
+                dropzone.addEventListener('drop', (e) => {
+                    e.preventDefault();
+                    dropzone.classList.remove('border-brand', 'bg-brand/10');
+                    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                        handleSceneUpload({ target: { files: e.dataTransfer.files, value: '' } });
+                    }
+                });
+            }
+        });
+    </script>
+</body>
+</html>
