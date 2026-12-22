@@ -450,7 +450,12 @@
         function loadStateFromStorage() {
             try {
                 const raw = localStorage.getItem(STORAGE_KEY);
-                if (raw) { const parsed = JSON.parse(raw); if (parsed && parsed.properties) appState = { ...defaultState, ...parsed, agency: { ...defaultState.agency, ...(parsed.agency || {}) } }; }
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && parsed.properties) {
+                        appState = { ...defaultState, ...parsed, agency: { ...defaultState.agency, ...(parsed.agency || {}) } };
+                    }
+                }
             } catch (e) { console.warn(e); }
             if (!appState.properties || appState.properties.length === 0) appState.properties = [createDemoProperty()];
         }
@@ -701,10 +706,64 @@
         function renderScenesList() {
             const prop = getActiveProperty(), list = document.getElementById('scenes-list'); if (!prop || !list) return;
             document.getElementById('scene-count-badge').textContent = prop.scenes.length;
-            list.innerHTML = prop.scenes.map(s => `<div onclick="selectScene('${s.id}')" class="p-2 rounded-xl border cursor-pointer flex items-center gap-2.5 ${s.id === activeSceneId ? 'bg-[#e6f1f5] border-[#5da2b5]' : 'bg-[#f4f8fa] border-[#d8e6ec]'}">
-                <img src="${s.imageUrl}" class="w-12 h-9 rounded-lg object-cover shrink-0">
-                <div class="flex-1 min-w-0"><p class="text-xs font-semibold truncate">${escapeHtml(s.name)}</p><p class="text-[10px] text-[#4a6a78]">${s.hotspots.length} hotspot(s)</p></div>
-            </div>`).join('');
+            list.innerHTML = prop.scenes.map(s => {
+                const isActive = s.id === activeSceneId;
+                const isDefault = s.id === prop.defaultSceneId;
+                return `<div onclick="selectScene('${s.id}')" class="p-2 rounded-xl border cursor-pointer flex items-center gap-2.5 ${isActive ? 'bg-[#e6f1f5] border-[#5da2b5]' : 'bg-[#f4f8fa] border-[#d8e6ec]'}">
+                    <img src="${s.imageUrl}" class="w-12 h-9 rounded-lg object-cover shrink-0">
+                    <div class="flex-1 min-w-0">
+                        <p class="text-xs font-semibold truncate">${escapeHtml(s.name)}</p>
+                        <p class="text-[10px] text-[#4a6a78]">${s.hotspots.length} hotspot(s)${isDefault ? ' • Départ' : ''}</p>
+                    </div>
+                    <div class="flex flex-col gap-0.5 shrink-0" onclick="event.stopPropagation()">
+                        <button type="button" onclick="setDefaultScene('${s.id}')" class="p-1 text-xs ${isDefault ? 'text-[#f59300]' : 'text-[#4a6a78] hover:text-[#f59300]'}" title="Définir comme vue de départ">★</button>
+                        <button type="button" onclick="renameScene('${s.id}')" class="p-1 text-xs text-[#4a6a78] hover:text-[#0d2a38]" title="Renommer">✎</button>
+                        ${prop.scenes.length > 1 ? `<button type="button" onclick="deleteScene('${s.id}')" class="p-1 text-xs text-[#4a6a78] hover:text-red-600" title="Supprimer">✕</button>` : ''}
+                    </div>
+                </div>`;
+            }).join('');
+        }
+
+        function renameScene(sceneId) {
+            const prop = getActiveProperty();
+            const scene = prop?.scenes.find(s => s.id === sceneId);
+            if (!scene) return;
+            const newName = prompt('Nouveau nom pour cette pièce :', scene.name);
+            if (!newName || !newName.trim()) return;
+            scene.name = newName.trim();
+            saveStateToStorage();
+            renderScenesList();
+            renderVisitorThumbnails();
+            if (scene.id === activeSceneId) {
+                document.getElementById('editor-active-scene-label').textContent = scene.name;
+            }
+            showToast('Pièce renommée');
+        }
+
+        function setDefaultScene(sceneId) {
+            const prop = getActiveProperty();
+            if (!prop) return;
+            prop.defaultSceneId = sceneId;
+            saveStateToStorage();
+            renderScenesList();
+            showToast('Photo définie comme départ de la visite');
+        }
+
+        function deleteScene(sceneId) {
+            const prop = getActiveProperty();
+            if (!prop || prop.scenes.length <= 1) return;
+            prop.scenes = prop.scenes.filter(s => s.id !== sceneId);
+            if (prop.defaultSceneId === sceneId) {
+                prop.defaultSceneId = prop.scenes[0].id;
+            }
+            if (activeSceneId === sceneId) {
+                selectScene(prop.scenes[0].id);
+            } else {
+                renderScenesList();
+                renderVisitorThumbnails();
+            }
+            saveStateToStorage();
+            showToast('Photo supprimée');
         }
 
         function renderHotspotsList() {
@@ -759,7 +818,9 @@
                 const reader = new FileReader();
                 reader.onload = (e) => {
                     const scene = { id: 'scene-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), name: file.name.replace(/\.[^/.]+$/, ''), imageUrl: e.target.result, hotspots: [] };
-                    prop.scenes.push(scene); saveStateToStorage(); selectScene(scene.id); showToast(`Scène "${scene.name}" ajoutée`);
+                    prop.scenes.push(scene);
+                    if (!prop.defaultSceneId) prop.defaultSceneId = scene.id;
+                    saveStateToStorage(); selectScene(scene.id); showToast(`Scène "${scene.name}" ajoutée`);
                 };
                 reader.readAsDataURL(file);
             });
