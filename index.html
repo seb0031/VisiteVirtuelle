@@ -438,7 +438,15 @@
             };
         }
 
-        let appState = JSON.parse(JSON.stringify(defaultState));
+        function normalizeState(raw) {
+            const parsed = raw && typeof raw === 'object' ? raw : {};
+            return {
+                agency: { ...defaultState.agency, ...(parsed.agency && typeof parsed.agency === 'object' ? parsed.agency : {}) },
+                properties: Array.isArray(parsed.properties) ? parsed.properties.filter(p => p && typeof p === 'object') : []
+            };
+        }
+
+        let appState = normalizeState(defaultState);
         let activePropertyId = null, activeSceneId = null, editorTool = 'pan', isVisitorMode = false;
         let pendingHotspotCoords = null, selectedHotspotId = null, isRepositioningHotspot = false;
         let draggingHotspotId = null, didDragHotspot = false, dragHotspotStartX = 0, dragHotspotStartY = 0;
@@ -451,13 +459,13 @@
             try {
                 const raw = localStorage.getItem(STORAGE_KEY);
                 if (raw) {
-                    const parsed = JSON.parse(raw);
-                    if (parsed && parsed.properties) {
-                        appState = { ...defaultState, ...parsed, agency: { ...defaultState.agency, ...(parsed.agency || {}) } };
-                    }
+                    appState = normalizeState(JSON.parse(raw));
                 }
-            } catch (e) { console.warn(e); }
-            if (!appState.properties || appState.properties.length === 0) appState.properties = [createDemoProperty()];
+            } catch (e) {
+                console.warn(e);
+                appState = normalizeState(defaultState);
+            }
+            if (!appState.properties.length) appState.properties = [createDemoProperty()];
         }
 
         let scene3D, camera3D, renderer3D, sphereMesh, lon = 0, lat = 0, targetFov = 65;
@@ -465,7 +473,7 @@
 
         function initThreeJS() {
             const container = document.getElementById('viewer-canvas-container');
-            if (!container || renderer3D) return;
+            if (!container || renderer3D || typeof THREE === 'undefined') return;
             scene3D = new THREE.Scene();
             camera3D = new THREE.PerspectiveCamera(65, container.clientWidth / container.clientHeight, 1, 1100);
             camera3D.target = new THREE.Vector3(0, 0, 0);
@@ -487,7 +495,7 @@
         }
 
         function loadSceneTexture(imageUrl) {
-            if (!sphereMesh) return;
+            if (!sphereMesh || !imageUrl) return;
             new THREE.TextureLoader().load(imageUrl, (texture) => {
                 texture.minFilter = THREE.LinearFilter;
                 if (sphereMesh.material.map) sphereMesh.material.map.dispose();
@@ -612,18 +620,20 @@
 
         function renderDashboard() {
             const grid = document.getElementById('properties-grid');
+            if (!grid) return;
             document.getElementById('stat-total-properties').textContent = appState.properties.length;
-            document.getElementById('stat-total-scenes').textContent = appState.properties.reduce((a, p) => a + p.scenes.length, 0);
+            document.getElementById('stat-total-scenes').textContent = appState.properties.reduce((a, p) => a + (Array.isArray(p.scenes) ? p.scenes.length : 0), 0);
             grid.innerHTML = appState.properties.map(prop => {
-                const cover = (prop.scenes.find(s => s.id === prop.defaultSceneId) || prop.scenes[0])?.imageUrl || '';
+                const scenes = Array.isArray(prop.scenes) ? prop.scenes : [];
+                const cover = (scenes.find(s => s.id === prop.defaultSceneId) || scenes[0])?.imageUrl || '';
                 return `<div class="group bg-white border border-[#d8e6ec] hover:border-[#5da2b5] rounded-2xl overflow-hidden flex flex-col transition shadow-sm hover:shadow-xl">
                     <div class="relative h-48 bg-[#e6f1f5] overflow-hidden">
                         ${cover ? `<img src="${cover}" class="w-full h-full object-cover group-hover:scale-105 transition duration-500">` : ''}
-                        <span class="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-white/90 text-[11px] font-semibold text-[#0d2a38]">${prop.scenes.length} scène(s)</span>
+                        <span class="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-white/90 text-[11px] font-semibold text-[#0d2a38]">${scenes.length} scène(s)</span>
                         <button onclick="deleteProperty('${prop.id}')" class="absolute top-3 right-3 p-1.5 rounded-lg bg-white/85 hover:bg-red-500 text-red-600 hover:text-white opacity-0 group-hover:opacity-100 transition"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
                         <div class="absolute bottom-3 left-3 right-3 flex items-end justify-between">
-                            <span class="text-lg font-bold text-white drop-shadow">${Number(prop.price).toLocaleString('fr-FR')} €</span>
-                            <span class="text-xs font-semibold text-[#0d2a38] bg-white/90 px-2 py-0.5 rounded">${prop.surface} m²</span>
+                            <span class="text-lg font-bold text-white drop-shadow">${Number(prop.price || 0).toLocaleString('fr-FR')} €</span>
+                            <span class="text-xs font-semibold text-[#0d2a38] bg-white/90 px-2 py-0.5 rounded">${prop.surface || 0} m²</span>
                         </div>
                     </div>
                     <div class="p-4 flex-1 flex flex-col">
@@ -637,27 +647,27 @@
                     </div>
                 </div>`;
             }).join('');
-            lucide.createIcons();
+            if (window.lucide) lucide.createIcons();
         }
 
         function getActiveProperty() { return appState.properties.find(p => p.id === activePropertyId) || null; }
-        function getActiveScene() { const p = getActiveProperty(); return p ? (p.scenes.find(s => s.id === activeSceneId) || p.scenes[0] || null) : null; }
+        function getActiveScene() { const p = getActiveProperty(); return p && Array.isArray(p.scenes) ? (p.scenes.find(s => s.id === activeSceneId) || p.scenes[0] || null) : null; }
 
         function openEditor(propertyId, visitorMode = false) {
             activePropertyId = propertyId;
             const prop = getActiveProperty(); if (!prop) return;
-            activeSceneId = prop.defaultSceneId || prop.scenes[0]?.id || null;
+            activeSceneId = prop.defaultSceneId || prop.scenes?.[0]?.id || null;
             document.getElementById('dashboard-view').classList.add('hidden');
             document.getElementById('main-header').classList.add('hidden');
             document.getElementById('studio-view').classList.remove('hidden'); document.getElementById('studio-view').classList.add('flex');
             initThreeJS(); setTimeout(onViewerResize, 50);
             document.getElementById('editor-property-title').textContent = prop.title;
             document.getElementById('visitor-title').textContent = prop.title;
-            document.getElementById('visitor-price').textContent = Number(prop.price).toLocaleString('fr-FR') + ' €';
-            document.getElementById('visitor-meta').textContent = `${prop.surface} m² • ${prop.city}`;
+            document.getElementById('visitor-price').textContent = Number(prop.price || 0).toLocaleString('fr-FR') + ' €';
+            document.getElementById('visitor-meta').textContent = `${prop.surface || 0} m² • ${prop.city || ''}`;
             toggleVisitorMode(visitorMode);
             if (activeSceneId) selectScene(activeSceneId);
-            lucide.createIcons();
+            if (window.lucide) lucide.createIcons();
         }
 
         function exitToDashboard() {
@@ -668,7 +678,7 @@
         }
 
         function selectScene(sceneId) {
-            const prop = getActiveProperty(); const target = prop?.scenes.find(s => s.id === sceneId); if (!target) return;
+            const prop = getActiveProperty(); const target = prop?.scenes?.find(s => s.id === sceneId); if (!target) return;
             activeSceneId = sceneId; selectedHotspotId = null; stopRepositionMode();
             document.getElementById('editor-active-scene-label').textContent = target.name;
             document.getElementById('hotspots-layer').innerHTML = '';
@@ -886,3 +896,90 @@
                 title: document.getElementById('prop-title').value.trim(),
                 price: Number(document.getElementById('prop-price').value),
                 surface: Number(document.getElementById('prop-surface').value),
+                city: document.getElementById('prop-city').value.trim(),
+                description: document.getElementById('prop-desc').value.trim(),
+                defaultSceneId: id,
+                scenes: [{ id, name: 'Pièce principale', imageUrl: generateDemoPanorama('Pièce principale', { ceilTop: '#e4e4e7', ceilBottom: '#d4d4d8', wallTop: '#f4f4f5', wallBottom: '#d4d4d8', trim: '#3f3f46', floorTop: '#52525b', floorBottom: '#27272a' }), hotspots: [] }]
+            };
+            appState.properties.unshift(prop); saveStateToStorage(); closeModal('modal-property'); openEditor(prop.id, false);
+        }
+
+        function deleteProperty(id) { appState.properties = appState.properties.filter(p => p.id !== id); saveStateToStorage(); renderDashboard(); }
+
+        let pendingLogoDataUrl = null;
+        function getDccDefaultLogoSvg(sizeClass = 'w-11 h-11', clipId = 'dcc-clip') {
+            return `<svg class="${sizeClass}" viewBox="0 0 100 100" fill="none"><defs><clipPath id="${clipId}"><circle cx="50" cy="50" r="46"/></clipPath></defs><circle cx="50" cy="50" r="46" fill="#ffffff"/><g clip-path="url(#${clipId})"><circle cx="66" cy="27" r="14.5" fill="#f59300"/><path d="M0 54 Q26 42 52 52 T100 44 L100 100 L0 100 Z" fill="#7ab8c7"/><path d="M13 66 L13 52 L30 38 L47 52 L47 66 Z" fill="#ffffff"/><path d="M0 68 Q28 54 55 64 T100 56 L100 100 L0 100 Z" fill="#5da2b5"/><path d="M0 80 Q28 66 56 76 T100 68 L100 100 L0 100 Z" fill="#0d2a38"/></g><circle cx="50" cy="50" r="46" stroke="#0d2a38" stroke-width="4.2" fill="none"/></svg>`;
+        }
+
+        function applyBranding() {
+            try {
+                const a = { ...defaultState.agency, ...(appState.agency || {}) };
+                document.documentElement.style.setProperty('--brand-color', a.color || '#f59300');
+                document.documentElement.style.setProperty('--brand-color-hover', a.color || '#db8300');
+                document.getElementById('header-agency-name').textContent = a.name;
+                document.getElementById('header-agency-website').textContent = (a.website || '').replace(/^https?:\/\//, '') + ' • Studio 360°';
+                const logoHtml = a.logoDataUrl ? `<img src="${a.logoDataUrl}" class="h-11 w-11 rounded-full object-contain bg-white border border-[#d8e6ec]">` : getDccDefaultLogoSvg('w-11 h-11', 'dcc-hdr');
+                document.getElementById('header-logo-container').innerHTML = logoHtml;
+                document.getElementById('visitor-logo-container').innerHTML = a.logoDataUrl ? `<img src="${a.logoDataUrl}" class="h-10 w-10 rounded-full object-contain bg-white border border-[#d8e6ec]">` : getDccDefaultLogoSvg('w-10 h-10', 'dcc-vis');
+                document.getElementById('visitor-agency-badge').textContent = a.name;
+                document.getElementById('contact-agency-name').textContent = a.name;
+                document.getElementById('contact-agency-phone').querySelector('span').textContent = a.phone;
+                document.getElementById('contact-agency-email').querySelector('span').textContent = a.email;
+                document.getElementById('contact-agency-address').querySelector('span').textContent = a.address;
+                document.getElementById('contact-agency-website').querySelector('span').textContent = (a.website || '').replace(/^https?:\/\//, '');
+            } catch (e) {
+                console.warn('applyBranding error:', e);
+            }
+        }
+
+        function handleLogoUpload(e) { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = ev => { pendingLogoDataUrl = ev.target.result; document.getElementById('settings-logo-preview').innerHTML = `<img src="${pendingLogoDataUrl}" class="w-full h-full object-contain">`; }; r.readAsDataURL(f); }
+        function removeCustomLogo() { pendingLogoDataUrl = ''; document.getElementById('settings-logo-preview').innerHTML = getDccDefaultLogoSvg('w-10 h-10', 'dcc-set'); }
+        function openSettingsModal() {
+            const a = { ...defaultState.agency, ...(appState.agency || {}) };
+            pendingLogoDataUrl = null;
+            ['name', 'email', 'phone', 'website', 'address', 'color'].forEach(k => document.getElementById(`set-agency-${k}`).value = a[k] || '');
+            document.getElementById('settings-logo-preview').innerHTML = a.logoDataUrl ? `<img src="${a.logoDataUrl}" class="w-full h-full object-contain">` : getDccDefaultLogoSvg('w-10 h-10', 'dcc-set');
+            document.getElementById('modal-settings').classList.remove('hidden');
+        }
+        function setColorPreset(hex) { document.getElementById('set-agency-color').value = hex; }
+        function saveSettings(e) {
+            e.preventDefault();
+            const currentLogo = appState.agency?.logoDataUrl || '';
+            appState.agency = {
+                ...defaultState.agency,
+                ...(appState.agency || {}),
+                name: document.getElementById('set-agency-name').value.trim(),
+                email: document.getElementById('set-agency-email').value.trim(),
+                phone: document.getElementById('set-agency-phone').value.trim(),
+                website: document.getElementById('set-agency-website').value.trim(),
+                address: document.getElementById('set-agency-address').value.trim(),
+                color: document.getElementById('set-agency-color').value,
+                logoDataUrl: pendingLogoDataUrl !== null ? pendingLogoDataUrl : currentLogo
+            };
+            saveStateToStorage(); applyBranding(); closeModal('modal-settings'); showToast('Paramètres enregistrés');
+        }
+
+        function openInfoDisplay(t, d) { document.getElementById('info-display-title').textContent = t || 'Info'; document.getElementById('info-display-desc').textContent = d || ''; document.getElementById('modal-info-display').classList.remove('hidden'); }
+        function openContactModal() { applyBranding(); document.getElementById('modal-contact').classList.remove('hidden'); }
+        function submitContactForm(e) { e.preventDefault(); closeModal('modal-contact'); showToast('Demande envoyée !'); }
+        function openExportModal() { document.getElementById('export-iframe-code').value = `<iframe src="${window.location.href}" width="100%" height="550" style="border:0;border-radius:12px;" allowfullscreen></iframe>`; document.getElementById('modal-export').classList.remove('hidden'); }
+        function copyIframeCode() { const t = document.getElementById('export-iframe-code'); t.select(); document.execCommand('copy'); showToast('Code iframe copié !'); }
+        function exportProjectJSON() { const a = document.createElement('a'); a.href = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(appState)); a.download = `immotour-360-${new Date().toISOString().slice(0,10)}.json`; a.click(); }
+        function importProjectJSON(e) { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = ev => { try { const p = JSON.parse(ev.target.result); if (Array.isArray(p?.properties)) { appState = normalizeState(p); saveStateToStorage(); applyBranding(); renderDashboard(); showToast('Projet importé'); } else { showToast('JSON invalide'); } } catch { showToast('JSON invalide'); } }; r.readAsText(f); e.target.value = ''; }
+        function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+        function showToast(msg) { const c = document.getElementById('toast-container'), t = document.createElement('div'); t.className = 'toast-anim bg-[#0d2a38] text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-2xl mb-2'; t.textContent = msg; c.appendChild(t); setTimeout(() => t.remove(), 3000); }
+        function escapeHtml(s) { return s ? String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])) : ''; }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            loadStateFromStorage(); applyBranding(); renderDashboard();
+            if (window.lucide) lucide.createIcons();
+            const dz = document.getElementById('dropzone-360');
+            if (dz) {
+                dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('border-brand'); });
+                dz.addEventListener('dragleave', () => dz.classList.remove('border-brand'));
+                dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('border-brand'); if (e.dataTransfer.files?.length) handleSceneUpload({ target: { files: e.dataTransfer.files, value: '' } }); });
+            }
+        });
+    </script>
+</body>
+</html>
