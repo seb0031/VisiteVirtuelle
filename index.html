@@ -836,9 +836,22 @@
             if (isNav) {
                 const others = prop.scenes.filter(s => s.id !== activeSceneId);
                 if (!others.length) { showToast('Ajoutez au moins 2 pièces'); setEditorTool('pan'); return; }
-                document.getElementById('hs-target-scene').innerHTML = others.map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
-                document.getElementById('hs-nav-label').value = `Vers ${others[0].name}`;
-            } else { document.getElementById('hs-info-title').value = ''; document.getElementById('hs-info-desc').value = ''; }
+                const select = document.getElementById('hs-target-scene');
+                const labelInput = document.getElementById('hs-nav-label');
+                select.innerHTML = others.map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+                labelInput.dataset.manual = '0';
+                labelInput.value = `Vers ${others[0].name}`;
+                labelInput.oninput = () => { labelInput.dataset.manual = '1'; };
+                select.onchange = () => {
+                    const chosen = others.find(s => s.id === select.value);
+                    if (chosen && labelInput.dataset.manual !== '1') {
+                        labelInput.value = `Vers ${chosen.name}`;
+                    }
+                };
+            } else {
+                document.getElementById('hs-info-title').value = '';
+                document.getElementById('hs-info-desc').value = '';
+            }
             document.getElementById('modal-hotspot').classList.remove('hidden');
         }
 
@@ -873,73 +886,3 @@
                 title: document.getElementById('prop-title').value.trim(),
                 price: Number(document.getElementById('prop-price').value),
                 surface: Number(document.getElementById('prop-surface').value),
-                city: document.getElementById('prop-city').value.trim(),
-                description: document.getElementById('prop-desc').value.trim(),
-                defaultSceneId: id,
-                scenes: [{ id, name: 'Pièce principale', imageUrl: generateDemoPanorama('Pièce principale', { ceilTop: '#e4e4e7', ceilBottom: '#d4d4d8', wallTop: '#f4f4f5', wallBottom: '#d4d4d8', trim: '#3f3f46', floorTop: '#52525b', floorBottom: '#27272a' }), hotspots: [] }]
-            };
-            appState.properties.unshift(prop); saveStateToStorage(); closeModal('modal-property'); openEditor(prop.id, false);
-        }
-
-        function deleteProperty(id) { appState.properties = appState.properties.filter(p => p.id !== id); saveStateToStorage(); renderDashboard(); }
-
-        let pendingLogoDataUrl = null;
-        function getDccDefaultLogoSvg(sizeClass = 'w-11 h-11', clipId = 'dcc-clip') {
-            return `<svg class="${sizeClass}" viewBox="0 0 100 100" fill="none"><defs><clipPath id="${clipId}"><circle cx="50" cy="50" r="46"/></clipPath></defs><circle cx="50" cy="50" r="46" fill="#ffffff"/><g clip-path="url(#${clipId})"><circle cx="66" cy="27" r="14.5" fill="#f59300"/><path d="M0 54 Q26 42 52 52 T100 44 L100 100 L0 100 Z" fill="#7ab8c7"/><path d="M13 66 L13 52 L30 38 L47 52 L47 66 Z" fill="#ffffff"/><path d="M0 68 Q28 54 55 64 T100 56 L100 100 L0 100 Z" fill="#5da2b5"/><path d="M0 80 Q28 66 56 76 T100 68 L100 100 L0 100 Z" fill="#0d2a38"/></g><circle cx="50" cy="50" r="46" stroke="#0d2a38" stroke-width="4.2" fill="none"/></svg>`;
-        }
-
-        function applyBranding() {
-            const a = appState.agency;
-            document.documentElement.style.setProperty('--brand-color', a.color || '#f59300');
-            document.documentElement.style.setProperty('--brand-color-hover', a.color || '#db8300');
-            document.getElementById('header-agency-name').textContent = a.name;
-            document.getElementById('header-agency-website').textContent = (a.website || '').replace(/^https?:\/\//, '') + ' • Studio 360°';
-            const logoHtml = a.logoDataUrl ? `<img src="${a.logoDataUrl}" class="h-11 w-11 rounded-full object-contain bg-white border border-[#d8e6ec]">` : getDccDefaultLogoSvg('w-11 h-11', 'dcc-hdr');
-            document.getElementById('header-logo-container').innerHTML = logoHtml;
-            document.getElementById('visitor-logo-container').innerHTML = a.logoDataUrl ? `<img src="${a.logoDataUrl}" class="h-10 w-10 rounded-full object-contain bg-white border border-[#d8e6ec]">` : getDccDefaultLogoSvg('w-10 h-10', 'dcc-vis');
-            document.getElementById('visitor-agency-badge').textContent = a.name;
-            document.getElementById('contact-agency-name').textContent = a.name;
-            document.getElementById('contact-agency-phone').querySelector('span').textContent = a.phone;
-            document.getElementById('contact-agency-email').querySelector('span').textContent = a.email;
-            document.getElementById('contact-agency-address').querySelector('span').textContent = a.address;
-            document.getElementById('contact-agency-website').querySelector('span').textContent = (a.website || '').replace(/^https?:\/\//, '');
-        }
-
-        function handleLogoUpload(e) { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = ev => { pendingLogoDataUrl = ev.target.result; document.getElementById('settings-logo-preview').innerHTML = `<img src="${pendingLogoDataUrl}" class="w-full h-full object-contain">`; }; r.readAsDataURL(f); }
-        function removeCustomLogo() { pendingLogoDataUrl = ''; document.getElementById('settings-logo-preview').innerHTML = getDccDefaultLogoSvg('w-10 h-10', 'dcc-set'); }
-        function openSettingsModal() {
-            const a = appState.agency; pendingLogoDataUrl = a.logoDataUrl || '';
-            ['name', 'email', 'phone', 'website', 'address', 'color'].forEach(k => document.getElementById(`set-agency-${k}`).value = a[k] || '');
-            document.getElementById('settings-logo-preview').innerHTML = pendingLogoDataUrl ? `<img src="${pendingLogoDataUrl}" class="w-full h-full object-contain">` : getDccDefaultLogoSvg('w-10 h-10', 'dcc-set');
-            document.getElementById('modal-settings').classList.remove('hidden');
-        }
-        function setColorPreset(hex) { document.getElementById('set-agency-color').value = hex; }
-        function saveSettings(e) {
-            e.preventDefault();
-            appState.agency = { ...appState.agency, name: document.getElementById('set-agency-name').value.trim(), email: document.getElementById('set-agency-email').value.trim(), phone: document.getElementById('set-agency-phone').value.trim(), website: document.getElementById('set-agency-website').value.trim(), address: document.getElementById('set-agency-address').value.trim(), color: document.getElementById('set-agency-color').value, logoDataUrl: pendingLogoDataUrl !== null ? pendingLogoDataUrl : appState.agency.logoDataUrl };
-            saveStateToStorage(); applyBranding(); closeModal('modal-settings'); showToast('Paramètres enregistrés');
-        }
-
-        function openInfoDisplay(t, d) { document.getElementById('info-display-title').textContent = t || 'Info'; document.getElementById('info-display-desc').textContent = d || ''; document.getElementById('modal-info-display').classList.remove('hidden'); }
-        function openContactModal() { applyBranding(); document.getElementById('modal-contact').classList.remove('hidden'); }
-        function submitContactForm(e) { e.preventDefault(); closeModal('modal-contact'); showToast('Demande envoyée !'); }
-        function openExportModal() { document.getElementById('export-iframe-code').value = `<iframe src="${window.location.href}" width="100%" height="550" style="border:0;border-radius:12px;" allowfullscreen></iframe>`; document.getElementById('modal-export').classList.remove('hidden'); }
-        function copyIframeCode() { const t = document.getElementById('export-iframe-code'); t.select(); document.execCommand('copy'); showToast('Code iframe copié !'); }
-        function exportProjectJSON() { const a = document.createElement('a'); a.href = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(appState)); a.download = `immotour-360-${new Date().toISOString().slice(0,10)}.json`; a.click(); }
-        function importProjectJSON(e) { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = ev => { try { const p = JSON.parse(ev.target.result); if (p?.properties) { appState = p; saveStateToStorage(); applyBranding(); renderDashboard(); showToast('Projet importé'); } } catch { showToast('JSON invalide'); } }; r.readAsText(f); e.target.value = ''; }
-        function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
-        function showToast(msg) { const c = document.getElementById('toast-container'), t = document.createElement('div'); t.className = 'toast-anim bg-[#0d2a38] text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-2xl mb-2'; t.textContent = msg; c.appendChild(t); setTimeout(() => t.remove(), 3000); }
-        function escapeHtml(s) { return s ? String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])) : ''; }
-
-        window.addEventListener('DOMContentLoaded', () => {
-            loadStateFromStorage(); applyBranding(); renderDashboard(); lucide.createIcons();
-            const dz = document.getElementById('dropzone-360');
-            if (dz) {
-                dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('border-brand'); });
-                dz.addEventListener('dragleave', () => dz.classList.remove('border-brand'));
-                dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('border-brand'); if (e.dataTransfer.files?.length) handleSceneUpload({ target: { files: e.dataTransfer.files, value: '' } }); });
-            }
-        });
-    </script>
-</body>
-</html>
